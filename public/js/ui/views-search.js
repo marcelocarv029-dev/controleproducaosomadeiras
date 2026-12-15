@@ -759,5 +759,3 @@ export function renderReportsView({ db, user }) {
     }
   };
 }
-  };
-}
