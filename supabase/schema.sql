@@ -18,7 +18,13 @@ ALTER TABLE public.cp_state ENABLE ROW LEVEL SECURITY;
 -- Views de consulta direta no painel do Supabase (somente leitura)
 -- =========================================================
 
-CREATE OR REPLACE VIEW public.vw_produtos AS
+DROP VIEW IF EXISTS public.vw_produtos CASCADE;
+DROP VIEW IF EXISTS public.vw_producoes CASCADE;
+DROP VIEW IF EXISTS public.vw_quebras CASCADE;
+DROP VIEW IF EXISTS public.vw_entradas CASCADE;
+DROP VIEW IF EXISTS public.vw_saidas CASCADE;
+
+CREATE VIEW public.vw_produtos AS
 SELECT
   p->>'id' AS id,
   p->>'codigo' AS codigo,
