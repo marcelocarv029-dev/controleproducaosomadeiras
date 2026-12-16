@@ -1,6 +1,6 @@
 import { createInitialDatabase } from './seed.js';
 import { applySyncOp, purgeDemoData } from './logic.js';
-import { generateId } from './utils.js';
+import { generateId, hashPassword, verifyPassword } from './utils.js';
 
 const IDB_NAME = 'controle_producao_somadeiras';
 const IDB_VERSION = 1;
@@ -9,6 +9,7 @@ const STORE_OUTBOX = 'sync_outbox';
 const LS_FALLBACK_KEY = 'cp_somadeiras_state_v1';
 const LS_OUTBOX_KEY = 'cp_somadeiras_outbox_v1';
 const LS_SESSION_KEY = 'cp_somadeiras_session_v1';
+const LS_AUTH_CACHE_KEY = 'cp_somadeiras_auth_cache_v1';
 
 function openIdb() {
   return new Promise((resolve, reject) => {
@@ -104,6 +105,15 @@ export async function loadLocalState() {
     state = createInitialDatabase();
   }
 
+  // Garante campos novos em bancos antigos
+  if (!Array.isArray(state.saidas)) state.saidas = [];
+  if (!state.pedidosStatus || typeof state.pedidosStatus !== 'object') state.pedidosStatus = {};
+  if (!state.config || typeof state.config !== 'object') {
+    state.config = { metasDiarias: { PRE_MOLDADOS: 0, MARCENARIA: 0 } };
+  } else if (!state.config.metasDiarias) {
+    state.config.metasDiarias = { PRE_MOLDADOS: 0, MARCENARIA: 0 };
+  }
+
   // Purga dados de demonstração/fake automaticamente
   const { changed } = purgeDemoData(state);
   if (changed || !state.version || state.version < 2) {
@@ -193,6 +203,42 @@ export function setSavedSessionUserId(userId, remember = false) {
   } catch {
     // ignore
   }
+}
+
+export function saveOfflineAuthVerifier(userId, plainPassword) {
+  try {
+    const cache = JSON.parse(localStorage.getItem(LS_AUTH_CACHE_KEY) || '{}');
+    cache[userId] = hashPassword(plainPassword);
+    localStorage.setItem(LS_AUTH_CACHE_KEY, JSON.stringify(cache));
+  } catch {
+    // ignore
+  }
+}
+
+export function verifyOfflineAuth(db, username, plainPassword) {
+  const uname = String(username || '').trim().toLowerCase();
+  const match = (db?.usuarios || []).find((u) => String(u.usuario || '').toLowerCase() === uname);
+  if (!match) return { ok: false, error: 'Usuário ou senha incorretos.' };
+  if (match.ativo === false) return { ok: false, error: 'Este usuário está inativo. Fale com o Administrador.' };
+
+  if (match.senhaHash || match.senha !== undefined) {
+    if (!verifyPassword(plainPassword, match)) {
+      return { ok: false, error: 'Usuário ou senha incorretos.' };
+    }
+    return { ok: true, user: match };
+  }
+
+  try {
+    const cache = JSON.parse(localStorage.getItem(LS_AUTH_CACHE_KEY) || '{}');
+    const cachedHash = cache[match.id];
+    if (cachedHash && verifyPassword(plainPassword, cachedHash)) {
+      return { ok: true, user: match };
+    }
+  } catch {
+    // ignore
+  }
+
+  return { ok: false, error: 'Sem conexão com o servidor para validar este login pela primeira vez.' };
 }
 
 /**

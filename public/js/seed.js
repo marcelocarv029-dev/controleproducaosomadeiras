@@ -80,9 +80,17 @@ export function createInitialDatabase() {
     quebras: [],
     conferencias: [],
     entradas: [],
+    saidas: [],
+    pedidosStatus: {},
     divergencias: [],
     historicoAlteracoes: [],
     notificacoes: [],
+    config: {
+      metasDiarias: {
+        PRE_MOLDADOS: 0,
+        MARCENARIA: 0
+      }
+    },
     processedOpIds: [],
     updatedAt: new Date().toISOString()
   };

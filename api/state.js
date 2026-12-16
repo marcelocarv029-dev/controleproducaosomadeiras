@@ -1,4 +1,4 @@
-import { loadSupabaseState, sendApiJson } from './_lib/supabaseStore.js';
+import { loadSupabaseState, sanitizeStateForClient, sendApiJson } from './_lib/supabaseStore.js';
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
@@ -6,7 +6,7 @@ export default async function handler(req, res) {
   }
   try {
     const { state } = await loadSupabaseState();
-    return sendApiJson(res, 200, { ok: true, state });
+    return sendApiJson(res, 200, { ok: true, state: sanitizeStateForClient(state) });
   } catch (err) {
     return sendApiJson(res, 500, { ok: false, error: err.message });
   }

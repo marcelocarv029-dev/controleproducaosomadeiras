@@ -79,3 +79,60 @@ SELECT
 FROM public.cp_state s,
      jsonb_array_elements(COALESCE(s.data->'entradas', '[]'::jsonb)) AS e
 WHERE s.id = 'main';
+
+CREATE OR REPLACE VIEW public.vw_saidas AS
+SELECT
+  x->>'id' AS id,
+  x->>'produtoId' AS produto_id,
+  (x->>'quantidade')::numeric AS quantidade,
+  x->>'destino' AS destino,
+  x->>'numeroPedido' AS numero_pedido,
+  x->>'motivo' AS motivo,
+  x->>'data' AS data,
+  x->>'hora' AS hora,
+  x->>'usuarioId' AS usuario_id
+FROM public.cp_state s,
+     jsonb_array_elements(COALESCE(s.data->'saidas', '[]'::jsonb)) AS x
+WHERE s.id = 'main';
+
+-- =========================================================
+-- Tabelas Normalizadas (Espelho automático para escalabilidade)
+-- =========================================================
+
+CREATE TABLE IF NOT EXISTS public.cp_producoes (
+  id TEXT PRIMARY KEY,
+  produto_id TEXT,
+  setor TEXT,
+  quantidade NUMERIC,
+  quantidade_quebrada NUMERIC DEFAULT 0,
+  quantidade_aproveitavel NUMERIC DEFAULT 0,
+  quantidade_conferida NUMERIC,
+  tipo_destino TEXT DEFAULT 'ESTOQUE',
+  numero_pedido TEXT,
+  status TEXT,
+  data TEXT,
+  hora TEXT,
+  usuario_id TEXT
+);
+
+CREATE TABLE IF NOT EXISTS public.cp_saidas (
+  id TEXT PRIMARY KEY,
+  produto_id TEXT,
+  quantidade NUMERIC,
+  destino TEXT,
+  numero_pedido TEXT,
+  motivo TEXT,
+  data TEXT,
+  hora TEXT,
+  usuario_id TEXT
+);
+
+ALTER TABLE public.cp_producoes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.cp_saidas ENABLE ROW LEVEL SECURITY;
+
+-- =========================================================
+-- Bucket de Fotos no Supabase Storage (reduz tamanho do JSON)
+-- =========================================================
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('product-photos', 'product-photos', true)
+ON CONFLICT (id) DO NOTHING;

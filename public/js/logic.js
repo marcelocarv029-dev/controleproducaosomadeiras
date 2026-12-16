@@ -6,7 +6,9 @@ import {
   addDays,
   getMonthBounds,
   normalizeText,
-  replacePortugueseNumbers
+  replacePortugueseNumbers,
+  hashPassword,
+  verifyPassword
 } from './utils.js';
 
 export const SECTORS = {
@@ -39,6 +41,14 @@ export const ROLE_LABELS = {
 };
 
 export const UNITS = ['UN', 'M', 'M²', 'KG', 'TON', 'JOGO', 'DÚZIA', 'PEÇA'];
+
+export const BREAKAGE_STAGES = [
+  'Desenforma',
+  'Cura / Pátio',
+  'Movimentação / Transporte',
+  'Acabamento / Corte',
+  'Outro'
+];
 
 export const DEMO_PROD_IDS = new Set([
   'reg_hoje_1', 'reg_hoje_2', 'reg_hoje_3', 'reg_hoje_4', 'reg_hoje_5',
@@ -196,8 +206,11 @@ export function canAccessModule(user, mod) {
       return (p === ROLES.PRODUCAO && allowedSectors.includes(SECTORS.MARCENARIA)) || p === ROLES.PATRAO;
     case 'quebras':
       return p === ROLES.PRODUCAO || p === ROLES.CONFERENCIA || p === ROLES.PATRAO;
+    case 'pedidos':
+      return p === ROLES.PRODUCAO || p === ROLES.CONFERENCIA || p === ROLES.PATRAO;
     case 'conferencia':
     case 'entradas':
+    case 'estoque':
       return p === ROLES.CONFERENCIA || p === ROLES.PATRAO;
     case 'painel':
     case 'relatorios':
@@ -366,6 +379,194 @@ export function computeDailyProduction(producoes) {
         items
       };
     });
+}
+
+export function sanitizeUserForClient(u) {
+  if (!u) return null;
+  const copy = { ...u };
+  delete copy.senha;
+  delete copy.senhaHash;
+  return copy;
+}
+
+export function sanitizeStateForClient(state) {
+  if (!state) return state;
+  return {
+    ...state,
+    usuarios: Array.isArray(state.usuarios) ? state.usuarios.map(sanitizeUserForClient) : []
+  };
+}
+
+export function authenticateUser(db, username, password) {
+  const uname = String(username || '').trim().toLowerCase();
+  const match = (db?.usuarios || []).find((u) => String(u.usuario || '').toLowerCase() === uname);
+  if (!match) {
+    return { ok: false, error: 'Usuário ou senha incorretos.' };
+  }
+  if (!verifyPassword(password, match)) {
+    return { ok: false, error: 'Usuário ou senha incorretos.' };
+  }
+  if (match.ativo === false) {
+    return { ok: false, error: 'Este usuário está inativo. Fale com o Administrador.' };
+  }
+
+  let upgraded = false;
+  if (!match.senhaHash && match.senha !== undefined) {
+    match.senhaHash = hashPassword(password);
+    delete match.senha;
+    upgraded = true;
+  }
+
+  return {
+    ok: true,
+    user: sanitizeUserForClient(match),
+    upgraded
+  };
+}
+
+export function computeStockBalances(db) {
+  const entradasByProd = new Map();
+  const saidasByProd = new Map();
+
+  for (const e of db?.entradas || []) {
+    if (!e?.produtoId) continue;
+    entradasByProd.set(e.produtoId, (entradasByProd.get(e.produtoId) || 0) + (Number(e.quantidade) || 0));
+  }
+  for (const s of db?.saidas || []) {
+    if (!s?.produtoId) continue;
+    saidasByProd.set(s.produtoId, (saidasByProd.get(s.produtoId) || 0) + (Number(s.quantidade) || 0));
+  }
+
+  return (db?.produtos || []).map((prod) => {
+    const totalEntradas = entradasByProd.get(prod.id) || 0;
+    const totalSaidas = saidasByProd.get(prod.id) || 0;
+    const saldo = totalEntradas - totalSaidas;
+    const estoqueMinimo = Math.max(0, Number(prod.estoqueMinimo) || 0);
+    const abaixoMinimo = prod.ativo !== false && estoqueMinimo > 0 && saldo <= estoqueMinimo;
+    return {
+      produto: prod,
+      totalEntradas,
+      totalSaidas,
+      saldo,
+      estoqueMinimo,
+      abaixoMinimo
+    };
+  });
+}
+
+export function computeOrdersSummary(db, allowedSectors = null) {
+  const byOrder = new Map();
+  const pedidosStatus = db?.pedidosStatus || {};
+
+  for (const rec of db?.producoes || []) {
+    if (rec.tipoDestino !== 'PEDIDO') continue;
+    if (allowedSectors && allowedSectors.length > 0 && !allowedSectors.includes(rec.setor)) continue;
+    const num = String(rec.numeroPedido || '').trim();
+    if (!num) continue;
+
+    if (!byOrder.has(num)) {
+      byOrder.set(num, []);
+    }
+    byOrder.get(num).push(rec);
+  }
+
+  const orders = [];
+  for (const [numeroPedido, items] of byOrder.entries()) {
+    let totalProduzida = 0;
+    let totalQuebrada = 0;
+    let totalAproveitavel = 0;
+    let totalEntradas = 0;
+    let pendentesCount = 0;
+    const setoresSet = new Set();
+    let lastDateTime = '';
+
+    for (const r of items) {
+      const s = computeProductionSummary(r);
+      totalProduzida += s.produzida;
+      totalQuebrada += s.quebrada;
+      totalAproveitavel += s.aproveitavel;
+      if (s.entradaRealizada) {
+        totalEntradas += s.quantidadeEfetivaEntrada;
+      } else {
+        pendentesCount += 1;
+      }
+      setoresSet.add(r.setor);
+      const dt = `${r.data || ''} ${r.hora || ''}`;
+      if (dt > lastDateTime) lastDateTime = dt;
+    }
+
+    const stMeta = pedidosStatus[numeroPedido] || null;
+    const isEntregue = stMeta?.status === 'ENTREGUE';
+    let orderStatus = 'PRODUZINDO';
+    if (isEntregue) {
+      orderStatus = 'ENTREGUE';
+    } else if (items.length > 0 && pendentesCount === 0) {
+      orderStatus = 'PRONTO';
+    }
+
+    orders.push({
+      numeroPedido,
+      items: items.slice().sort((a, b) => `${b.data} ${b.hora}`.localeCompare(`${a.data} ${a.hora}`)),
+      setores: Array.from(setoresSet),
+      totalProduzida,
+      totalQuebrada,
+      totalAproveitavel,
+      totalEntradas,
+      pendentesCount,
+      lastDateTime,
+      entregue: stMeta,
+      orderStatus
+    });
+  }
+
+  return orders.sort((a, b) => b.lastDateTime.localeCompare(a.lastDateTime));
+}
+
+export function computeBreakageRanking(producoes = [], quebras = [], produtos = []) {
+  const prodMap = new Map((produtos || []).map((p) => [p.id, p]));
+  const byProd = new Map();
+
+  for (const r of producoes || []) {
+    const prod = getRecordProduct(r, prodMap);
+    const key = prod?.id || r.produtoId || 'desconhecido';
+    const nome = prod?.nome || 'Produto';
+    const setor = r.setor;
+    const s = computeProductionSummary(r);
+
+    if (!byProd.has(key)) {
+      byProd.set(key, { key, nome, setor, produzidos: 0, quebrados: 0 });
+    }
+    const entry = byProd.get(key);
+    entry.produzidos += s.produzida;
+    entry.quebrados += s.quebrada;
+  }
+
+  const productRanking = Array.from(byProd.values())
+    .filter((x) => x.quebrados > 0)
+    .map((x) => ({
+      ...x,
+      percentual: x.produzidos > 0 ? (x.quebrados / x.produzidos) * 100 : 0
+    }))
+    .sort((a, b) => b.quebrados - a.quebrados || b.percentual - a.percentual);
+
+  const stageMap = new Map();
+  for (const q of quebras || []) {
+    const etapa = q.etapa || 'Outro';
+    stageMap.set(etapa, (stageMap.get(etapa) || 0) + (Number(q.quantidade) || 0));
+  }
+  const byStage = Array.from(stageMap.entries())
+    .map(([etapa, quantidade]) => ({ etapa, quantidade }))
+    .sort((a, b) => b.quantidade - a.quantidade);
+
+  return { productRanking, byStage };
+}
+
+export function estimateDbPayloadBytes(db) {
+  try {
+    return new Blob([JSON.stringify(db || {})]).size;
+  } catch {
+    return JSON.stringify(db || {}).length;
+  }
 }
 
 export function filterByPeriod(items, period, customStart = '', customEnd = '', refDate = new Date()) {
@@ -828,6 +1029,9 @@ function addAuditLog(db, entidade, entidadeId, acao, usuarioId, usuarioNome, val
     motivo,
     dataHora: new Date().toISOString()
   });
+  if (db.historicoAlteracoes.length > 500) {
+    db.historicoAlteracoes = db.historicoAlteracoes.slice(0, 500);
+  }
 }
 
 /**
@@ -1012,6 +1216,9 @@ export function applySyncOp(db, op) {
         ) {
           item.produtoId = produto.id;
           item.produtoNaoCadastrado = false;
+          if (item.produtoTemp?.foto) {
+            delete item.produtoTemp.foto;
+          }
         }
       }
 
@@ -1051,6 +1258,7 @@ export function applySyncOp(db, op) {
         quantidadeProduzida: rec.quantidade,
         quantidade: qAdd,
         quantidadeAproveitavel: rec.quantidadeAproveitavel,
+        etapa: p.etapa || 'Outro',
         motivo: p.motivo || 'Quebra operacional / manuseio',
         usuarioId: actorId,
         data: p.data || getLocalDateStr(),
@@ -1306,17 +1514,31 @@ export function applySyncOp(db, op) {
 
     case 'SAVE_PRODUCT': {
       const existing = p.id ? db.produtos.find((x) => x.id === p.id) : null;
+      const estoqueMin = Math.max(0, Number(p.estoqueMinimo) || 0);
       if (existing) {
-        const anterior = { nome: existing.nome, setor: existing.setor, unidade: existing.unidade, codigo: existing.codigo, ativo: existing.ativo };
+        const anterior = {
+          nome: existing.nome,
+          setor: existing.setor,
+          unidade: existing.unidade,
+          codigo: existing.codigo,
+          estoqueMinimo: existing.estoqueMinimo || 0,
+          ativo: existing.ativo
+        };
         existing.nome = p.nome;
         existing.setor = p.setor;
         existing.unidade = p.unidade;
         existing.codigo = p.codigo;
         existing.descricao = p.descricao || '';
+        existing.estoqueMinimo = estoqueMin;
         existing.ativo = p.ativo !== undefined ? Boolean(p.ativo) : existing.ativo;
         if (p.foto) existing.foto = p.foto;
         addAuditLog(db, 'produto', existing.id, 'EDITAR', actorId, actorName, anterior, {
-          nome: existing.nome, setor: existing.setor, unidade: existing.unidade, codigo: existing.codigo, ativo: existing.ativo
+          nome: existing.nome,
+          setor: existing.setor,
+          unidade: existing.unidade,
+          codigo: existing.codigo,
+          estoqueMinimo: existing.estoqueMinimo,
+          ativo: existing.ativo
         });
         result.produto = existing;
       } else {
@@ -1327,6 +1549,7 @@ export function applySyncOp(db, op) {
           unidade: p.unidade || 'UN',
           codigo: p.codigo || '',
           descricao: p.descricao || '',
+          estoqueMinimo: estoqueMin,
           foto: p.foto || '',
           ativo: p.ativo !== undefined ? Boolean(p.ativo) : true,
           criadoEm: new Date().toISOString()
@@ -1370,7 +1593,10 @@ export function applySyncOp(db, op) {
         const anterior = { nome: existing.nome, usuario: existing.usuario, perfil: existing.perfil, setor: existing.setor, ativo: existing.ativo };
         existing.nome = p.nome;
         existing.usuario = String(p.usuario).trim();
-        if (p.senha) existing.senha = p.senha;
+        if (p.senha) {
+          existing.senhaHash = String(p.senha).startsWith('sha256$') ? p.senha : hashPassword(p.senha);
+          delete existing.senha;
+        }
         existing.perfil = p.perfil;
         existing.setor = p.setor || 'AMBOS';
         existing.ativo = p.ativo !== undefined ? Boolean(p.ativo) : existing.ativo;
@@ -1379,11 +1605,12 @@ export function applySyncOp(db, op) {
         });
         result.usuario = existing;
       } else {
+        const rawPass = p.senha || '1234';
         const novo = {
           id: p.id || generateId('usr'),
           nome: p.nome,
           usuario: String(p.usuario).trim(),
-          senha: p.senha || '1234',
+          senhaHash: String(rawPass).startsWith('sha256$') ? rawPass : hashPassword(rawPass),
           perfil: p.perfil,
           setor: p.setor || 'AMBOS',
           ativo: p.ativo !== undefined ? Boolean(p.ativo) : true,
@@ -1420,6 +1647,86 @@ export function applySyncOp(db, op) {
     case 'PURGE_DEMO_DATA': {
       purgeDemoData(db);
       addAuditLog(db, 'sistema', 'demo', 'PURGE_DEMO', actorId, actorName, null, { limpo: true });
+      break;
+    }
+
+    case 'MARK_ORDER_DELIVERED': {
+      const num = String(p.numeroPedido || '').trim();
+      if (!num) return { ok: false, error: 'Informe o número do pedido.' };
+      db.pedidosStatus = db.pedidosStatus || {};
+      const dt = p.data || getLocalDateStr();
+      const hr = p.hora || getLocalTimeStr();
+      db.pedidosStatus[num] = {
+        status: 'ENTREGUE',
+        entregueData: dt,
+        entregueHora: hr,
+        entreguePorId: actorId,
+        observacao: String(p.observacao || '').trim(),
+        entregueEm: new Date().toISOString()
+      };
+      addAuditLog(db, 'pedido', num, 'PEDIDO_ENTREGUE', actorId, actorName, null, db.pedidosStatus[num]);
+      result.pedido = { numeroPedido: num, ...db.pedidosStatus[num] };
+      break;
+    }
+
+    case 'REOPEN_ORDER': {
+      const num = String(p.numeroPedido || '').trim();
+      if (!num) return { ok: false, error: 'Informe o número do pedido.' };
+      db.pedidosStatus = db.pedidosStatus || {};
+      const prev = db.pedidosStatus[num] || null;
+      delete db.pedidosStatus[num];
+      addAuditLog(db, 'pedido', num, 'REABRIR_PEDIDO', actorId, actorName, prev, null, p.motivo || 'Pedido reaberto');
+      break;
+    }
+
+    case 'REGISTER_STOCK_EXIT': {
+      const produto = prodMap.get(p.produtoId);
+      if (!produto) return { ok: false, error: 'Produto não encontrado' };
+      const qty = Number(p.quantidade);
+      if (!Number.isFinite(qty) || qty <= 0) return { ok: false, error: 'Quantidade de saída inválida' };
+
+      db.saidas = db.saidas || [];
+      const saidaReg = {
+        id: p.id || generateId('sai'),
+        produtoId: produto.id,
+        quantidade: qty,
+        destino: String(p.destino || 'VENDA / CARREGAMENTO').trim(),
+        numeroPedido: p.numeroPedido ? String(p.numeroPedido).trim() : null,
+        motivo: String(p.motivo || '').trim(),
+        usuarioId: actorId,
+        data: p.data || getLocalDateStr(),
+        hora: p.hora || getLocalTimeStr(),
+        criadoEm: new Date().toISOString()
+      };
+      db.saidas.unshift(saidaReg);
+      addAuditLog(db, 'saida', saidaReg.id, 'SAIDA_ESTOQUE', actorId, actorName, null, {
+        produtoId: produto.id,
+        quantidade: qty,
+        destino: saidaReg.destino
+      });
+      result.saida = saidaReg;
+      break;
+    }
+
+    case 'DELETE_STOCK_EXIT': {
+      db.saidas = db.saidas || [];
+      const idx = db.saidas.findIndex((s) => s.id === p.saidaId);
+      if (idx === -1) return { ok: false, error: 'Saída não encontrada' };
+      const removed = db.saidas.splice(idx, 1)[0];
+      addAuditLog(db, 'saida', removed.id, 'ESTORNAR_SAIDA', actorId, actorName, removed, null, p.motivo || 'Saída estornada');
+      result.deletedId = removed.id;
+      break;
+    }
+
+    case 'SAVE_SETTINGS': {
+      db.config = db.config || { metasDiarias: { PRE_MOLDADOS: 0, MARCENARIA: 0 } };
+      const prev = JSON.parse(JSON.stringify(db.config));
+      db.config.metasDiarias = {
+        PRE_MOLDADOS: Math.max(0, Number(p.metaPreMoldados) || 0),
+        MARCENARIA: Math.max(0, Number(p.metaMarcenaria) || 0)
+      };
+      addAuditLog(db, 'config', 'metas', 'SALVAR_CONFIG', actorId, actorName, prev, db.config);
+      result.config = db.config;
       break;
     }
 

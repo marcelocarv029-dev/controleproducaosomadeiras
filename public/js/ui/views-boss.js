@@ -1,16 +1,20 @@
 import { escapeHtml, formatDateBR, formatNumber, getLocalDateStr } from '../utils.js';
 import {
   SECTORS,
+  SECTOR_LABELS,
   computeDashboardKpis,
   computeSectorTotals,
   computeDailyProduction,
+  computeBreakageRanking,
+  computeOrdersSummary,
+  computeStockBalances,
   aggregateProductsForBoard,
   filterByPeriod,
   getRecordProduct
 } from '../logic.js';
 import { renderStatusPill, openModal } from './components.js';
 
-export function renderBossDashboardView({ db }) {
+export function renderBossDashboardView({ db, navigate }) {
   let period = 'hoje';
   let customStart = '';
   let customEnd = '';
@@ -120,6 +124,7 @@ export function renderBossDashboardView({ db }) {
         <div class="chip-row" id="boss-view-tabs">
           <button type="button" class="chip active" data-tab="produtos">📦 Produtos e Setores</button>
           <button type="button" class="chip" data-tab="por-dia">📆 Produção por Dia</button>
+          <button type="button" class="chip" data-tab="quebras">⚠️ Ranking de Quebras</button>
         </div>
 
         <div id="boss-body"></div>
@@ -159,6 +164,12 @@ export function renderBossDashboardView({ db }) {
 
         const filtered = filterByPeriod(db.producoes, period, customStart, customEnd);
         const kpis = computeDashboardKpis(filtered);
+        const orders = computeOrdersSummary(db);
+        const ordersInProd = orders.filter((o) => o.orderStatus === 'PRODUZINDO').length;
+        const ordersReady = orders.filter((o) => o.orderStatus === 'PRONTO').length;
+        const balances = computeStockBalances(db);
+        const lowStockCount = balances.filter((b) => b.abaixoMinimo).length;
+        const metas = db.config?.metasDiarias || { PRE_MOLDADOS: 0, MARCENARIA: 0 };
 
         const kpiHtml = `
           <div class="kpi-grid">
@@ -179,7 +190,76 @@ export function renderBossDashboardView({ db }) {
               <span class="kpi-value">${formatNumber(kpis.pendentes)}</span>
             </div>
           </div>
+
+          <div class="grid-2" style="margin-bottom:14px;">
+            <button type="button" class="card boss-quick-nav" data-go="pedidos" style="text-align:left;cursor:pointer;padding:12px 14px;">
+              <div class="fw-800" style="font-size:0.9rem;color:var(--blue);">🧾 PEDIDOS</div>
+              <div style="font-size:0.86rem;font-weight:700;margin-top:4px;">
+                ${ordersReady > 0 ? `<span style="color:var(--green);">${ordersReady} pronto(s)</span> • ` : ''}${ordersInProd} em produção
+              </div>
+            </button>
+            <button type="button" class="card boss-quick-nav" data-go="estoque" style="text-align:left;cursor:pointer;padding:12px 14px;${lowStockCount > 0 ? 'border-color:#FCA5A5;background:var(--red-bg);' : ''}">
+              <div class="fw-800" style="font-size:0.9rem;color:${lowStockCount > 0 ? 'var(--red)' : 'var(--green)'};">📦 ESTOQUE MÍNIMO</div>
+              <div style="font-size:0.86rem;font-weight:700;margin-top:4px;">
+                ${lowStockCount > 0 ? `⚠️ ${lowStockCount} produto(s) abaixo do mínimo` : '🟢 Todos os níveis OK'}
+              </div>
+            </button>
+          </div>
         `;
+
+        const bindQuickNav = () => {
+          bodyEl.querySelectorAll('.boss-quick-nav').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              if (navigate) navigate(btn.dataset.go);
+            });
+          });
+        };
+
+        if (viewTab === 'quebras') {
+          const filteredQuebras = filterByPeriod(db.quebras || [], period, customStart, customEnd);
+          const { productRanking, byStage } = computeBreakageRanking(filtered, filteredQuebras, db.produtos);
+
+          bodyEl.innerHTML = `
+            ${kpiHtml}
+            <div class="section-title">📍 Quebras por Etapa do Processo</div>
+            ${byStage.length === 0 ? `
+              <div class="empty-state" style="margin-bottom:16px;">Nenhuma quebra detalhada por etapa neste período.</div>
+            ` : `
+              <div class="grid-cards" style="margin-bottom:18px;">
+                ${byStage.map((st) => `
+                  <div class="card row-between" style="padding:12px 14px;">
+                    <span class="fw-800">⚠️ ${escapeHtml(st.etapa)}</span>
+                    <span class="fw-800" style="color:var(--amber);font-size:1.1rem;">${formatNumber(st.quantidade)} un</span>
+                  </div>
+                `).join('')}
+              </div>
+            `}
+
+            <div class="section-title">📊 Ranking de Produtos com Maior Quebra</div>
+            ${productRanking.length === 0 ? `
+              <div class="empty-state">Nenhuma quebra registrada neste período.</div>
+            ` : `
+              <div class="stack">
+                ${productRanking.map((item, idx) => `
+                  <div class="card row-between" style="padding:12px 14px;gap:10px;flex-wrap:wrap;">
+                    <div>
+                      <div class="fw-800">${idx + 1}º ${escapeHtml(item.nome)}</div>
+                      <div class="text-muted" style="font-size:0.82rem;font-weight:700;">
+                        ${SECTOR_LABELS[item.setor] || item.setor} • Produzido: ${formatNumber(item.produzidos)}
+                      </div>
+                    </div>
+                    <div style="text-align:right;">
+                      <div class="fw-800" style="color:var(--amber);font-size:1.1rem;">${formatNumber(item.quebrados)} quebradas</div>
+                      <div style="font-size:0.8rem;font-weight:700;color:var(--red);">${item.percentual.toFixed(1)}% de perda</div>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            `}
+          `;
+          bindQuickNav();
+          return;
+        }
 
         if (viewTab === 'por-dia') {
           const dailySource = period === 'hoje'
@@ -218,6 +298,7 @@ export function renderBossDashboardView({ db }) {
               if (found) openDayDetailModal(found);
             });
           });
+          bindQuickNav();
           return;
         }
 
@@ -227,8 +308,35 @@ export function renderBossDashboardView({ db }) {
         const marAgg = aggregateProductsForBoard(marRecs);
         const sectorTotals = computeSectorTotals(filtered);
 
+        const renderGoalBar = (label, current, target) => {
+          if (!target || target <= 0) return '';
+          const pct = Math.min(100, Math.round((current / target) * 100));
+          const bateu = current >= target;
+          return `
+            <div style="margin-bottom:8px;">
+              <div class="row-between" style="font-size:0.84rem;font-weight:700;margin-bottom:4px;">
+                <span>${label}</span>
+                <span style="color:${bateu ? 'var(--green)' : 'var(--blue)'};">${formatNumber(current)} / ${formatNumber(target)} (${pct}%)${bateu ? ' ✅' : ''}</span>
+              </div>
+              <div style="height:8px;border-radius:999px;background:var(--surface-alt);overflow:hidden;border:1px solid var(--border);">
+                <div style="height:100%;width:${pct}%;background:${bateu ? 'var(--green)' : 'var(--blue)'};"></div>
+              </div>
+            </div>
+          `;
+        };
+
+        const showGoals = period === 'hoje' && ((Number(metas.PRE_MOLDADOS) || 0) > 0 || (Number(metas.MARCENARIA) || 0) > 0);
+
         bodyEl.innerHTML = `
           ${kpiHtml}
+
+          ${showGoals ? `
+            <div class="card" style="margin-bottom:16px;padding:12px 14px;">
+              <div class="fw-800" style="font-size:0.9rem;margin-bottom:8px;">🎯 METAS DIÁRIAS DE HOJE</div>
+              ${renderGoalBar('🧱 Pré-Moldados', sectorTotals.premoldados.produzidos, Number(metas.PRE_MOLDADOS))}
+              ${renderGoalBar('🪵 Marcenaria', sectorTotals.marcenaria.produzidos, Number(metas.MARCENARIA))}
+            </div>
+          ` : ''}
 
           ${period !== 'hoje' ? `
             <div class="section-title">Resumo por Setor</div>
@@ -256,6 +364,7 @@ export function renderBossDashboardView({ db }) {
             </div>
           `}
         `;
+        bindQuickNav();
       }
 
       document.querySelectorAll('#boss-period-chips .chip').forEach((btn) => {

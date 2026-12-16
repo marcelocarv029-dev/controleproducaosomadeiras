@@ -4,12 +4,18 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createInitialDatabase } from './public/js/seed.js';
-import { applySyncOp, purgeDemoData } from './public/js/logic.js';
+import {
+  applySyncOp,
+  purgeDemoData,
+  authenticateUser,
+  sanitizeStateForClient
+} from './public/js/logic.js';
 import {
   getSupabaseConfig,
   loadSupabaseState,
   saveSupabaseState,
-  syncOpsWithSupabase
+  syncOpsWithSupabase,
+  uploadPhotoToSupabaseStorage
 } from './api/_lib/supabaseStore.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -125,13 +131,50 @@ export function createAppServer(options = {}) {
       });
     }
 
+    if (req.method === 'POST' && pathname === '/api/login') {
+      try {
+        const body = await readJsonBody(req);
+        if (useSupabase) {
+          const { state, version } = await loadSupabaseState(fetchImpl, env);
+          const auth = authenticateUser(state, body.username, body.password);
+          if (!auth.ok) return sendJson(res, 401, { ok: false, error: auth.error });
+          if (auth.upgraded) {
+            try { await saveSupabaseState(state, version, fetchImpl, env); } catch {}
+          }
+          return sendJson(res, 200, { ok: true, user: auth.user });
+        }
+        const auth = authenticateUser(db, body.username, body.password);
+        if (!auth.ok) return sendJson(res, 401, { ok: false, error: auth.error });
+        if (auth.upgraded) {
+          saveDb(db, dbFilePath);
+        }
+        return sendJson(res, 200, { ok: true, user: auth.user });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/upload-photo') {
+      try {
+        const body = await readJsonBody(req);
+        const dataUrl = String(body.dataUrl || '');
+        if (!dataUrl.startsWith('data:image/')) {
+          return sendJson(res, 400, { ok: false, error: 'Imagem inválida' });
+        }
+        const uploaded = await uploadPhotoToSupabaseStorage(dataUrl, body.prefix || 'prod', fetchImpl, env);
+        return sendJson(res, 200, { ok: true, ...uploaded });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
     if (req.method === 'GET' && pathname === '/api/state') {
       try {
         if (useSupabase) {
           const { state } = await loadSupabaseState(fetchImpl, env);
-          return sendJson(res, 200, { ok: true, state });
+          return sendJson(res, 200, { ok: true, state: sanitizeStateForClient(state) });
         }
-        return sendJson(res, 200, { ok: true, state: db });
+        return sendJson(res, 200, { ok: true, state: sanitizeStateForClient(db) });
       } catch (err) {
         return sendJson(res, 500, { ok: false, error: err.message });
       }
@@ -144,6 +187,7 @@ export function createAppServer(options = {}) {
 
         if (useSupabase) {
           const result = await syncOpsWithSupabase(ops, fetchImpl, env);
+          if (result?.state) result.state = sanitizeStateForClient(result.state);
           return sendJson(res, 200, result);
         }
 
@@ -162,7 +206,7 @@ export function createAppServer(options = {}) {
           saveDb(db, dbFilePath);
         }
 
-        return sendJson(res, 200, { ok: true, results, state: db });
+        return sendJson(res, 200, { ok: true, results, state: sanitizeStateForClient(db) });
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: err.message });
       }
@@ -192,12 +236,12 @@ export function createAppServer(options = {}) {
         if (useSupabase) {
           await loadSupabaseState(fetchImpl, env);
           const saved = await saveSupabaseState(candidate, null, fetchImpl, env);
-          return sendJson(res, 200, { ok: true, state: saved.state });
+          return sendJson(res, 200, { ok: true, state: sanitizeStateForClient(saved.state) });
         }
 
         db = candidate;
         saveDb(db, dbFilePath);
-        return sendJson(res, 200, { ok: true, state: db });
+        return sendJson(res, 200, { ok: true, state: sanitizeStateForClient(db) });
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: err.message });
       }

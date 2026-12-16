@@ -1,5 +1,13 @@
 import { createInitialDatabase } from '../../public/js/seed.js';
-import { applySyncOp, purgeDemoData } from '../../public/js/logic.js';
+import {
+  applySyncOp,
+  purgeDemoData,
+  authenticateUser,
+  sanitizeUserForClient,
+  sanitizeStateForClient
+} from '../../public/js/logic.js';
+
+export { authenticateUser, sanitizeUserForClient, sanitizeStateForClient };
 
 const STATE_ID = 'main';
 
@@ -146,6 +154,97 @@ export async function saveSupabaseState(nextState, expectedVersion = null, fetch
   };
 }
 
+export async function uploadPhotoToSupabaseStorage(dataUrl, prefix = 'prod', fetchImpl = globalThis.fetch, env = process.env) {
+  const { url, key, configured } = getSupabaseConfig(env);
+  if (!configured || !dataUrl.startsWith('data:image/')) {
+    return { url: dataUrl, storage: 'inline' };
+  }
+
+  const m = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (!m) {
+    return { url: dataUrl, storage: 'inline' };
+  }
+
+  const mime = m[1].toLowerCase();
+  const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
+  const fileName = `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const buffer = Buffer.from(m[2], 'base64');
+
+  try {
+    const uploadHeaders = {
+      apikey: key,
+      'Content-Type': mime,
+      'x-upsert': 'true'
+    };
+    if (String(key).startsWith('eyJ')) {
+      uploadHeaders.Authorization = `Bearer ${key}`;
+    }
+
+    const res = await fetchImpl(`${url}/storage/v1/object/product-photos/${fileName}`, {
+      method: 'POST',
+      headers: uploadHeaders,
+      body: buffer
+    });
+
+    if (!res.ok) {
+      return { url: dataUrl, storage: 'inline' };
+    }
+
+    return {
+      url: `${url}/storage/v1/object/public/product-photos/${fileName}`,
+      storage: 'supabase'
+    };
+  } catch {
+    return { url: dataUrl, storage: 'inline' };
+  }
+}
+
+async function mirrorNormalizedTables(state, fetchImpl = globalThis.fetch, env = process.env) {
+  const { url, key, configured } = getSupabaseConfig(env);
+  if (!configured || env.SUPABASE_SKIP_MIRROR === 'true') return;
+
+  const headers = sbHeaders(key, { Prefer: 'resolution=merge-duplicates,return=minimal' });
+  const ops = [];
+
+  if (Array.isArray(state.producoes) && state.producoes.length > 0) {
+    const rows = state.producoes.slice(0, 200).map((r) => ({
+      id: r.id,
+      produto_id: r.produtoId || null,
+      setor: r.setor,
+      quantidade: Number(r.quantidade) || 0,
+      quantidade_quebrada: Number(r.quantidadeQuebrada) || 0,
+      quantidade_aproveitavel: Number(r.quantidadeAproveitavel) || 0,
+      quantidade_conferida: r.quantidadeConferida !== null && r.quantidadeConferida !== undefined ? Number(r.quantidadeConferida) : null,
+      tipo_destino: r.tipoDestino || 'ESTOQUE',
+      numero_pedido: r.numeroPedido || null,
+      status: r.status,
+      data: r.data,
+      hora: r.hora,
+      usuario_id: r.usuarioId || null
+    }));
+    ops.push(fetchImpl(`${url}/rest/v1/cp_producoes`, { method: 'POST', headers, body: JSON.stringify(rows) }));
+  }
+
+  if (Array.isArray(state.saidas) && state.saidas.length > 0) {
+    const rows = state.saidas.slice(0, 200).map((s) => ({
+      id: s.id,
+      produto_id: s.produtoId || null,
+      quantidade: Number(s.quantidade) || 0,
+      destino: s.destino || '',
+      numero_pedido: s.numeroPedido || null,
+      motivo: s.motivo || '',
+      data: s.data,
+      hora: s.hora,
+      usuario_id: s.usuarioId || null
+    }));
+    ops.push(fetchImpl(`${url}/rest/v1/cp_saidas`, { method: 'POST', headers, body: JSON.stringify(rows) }));
+  }
+
+  if (ops.length > 0) {
+    await Promise.allSettled(ops);
+  }
+}
+
 export async function syncOpsWithSupabase(ops, fetchImpl = globalThis.fetch, env = process.env) {
   const maxAttempts = 4;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -167,6 +266,7 @@ export async function syncOpsWithSupabase(ops, fetchImpl = globalThis.fetch, env
 
     try {
       const saved = await saveSupabaseState(state, version, fetchImpl, env);
+      await mirrorNormalizedTables(saved.state, fetchImpl, env);
       return { ok: true, results, state: saved.state };
     } catch (err) {
       if (err.code === 'CONFLICT' && attempt < maxAttempts) {

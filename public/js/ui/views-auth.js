@@ -41,9 +41,21 @@ export function renderLoginView({ onLogin, errorMsg = '' }) {
       const passInp = document.getElementById('login-pass');
       const remInp = document.getElementById('login-remember');
 
-      form?.addEventListener('submit', (e) => {
+      form?.addEventListener('submit', async (e) => {
         e.preventDefault();
-        onLogin(userInp.value.trim(), passInp.value, remInp ? remInp.checked : true);
+        const btn = form.querySelector('button[type="submit"]');
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = 'ENTRANDO...';
+        }
+        try {
+          await onLogin(userInp.value.trim(), passInp.value, remInp ? remInp.checked : true);
+        } finally {
+          if (btn && document.body.contains(btn)) {
+            btn.disabled = false;
+            btn.textContent = 'ENTRAR';
+          }
+        }
       });
     }
   };
@@ -58,7 +70,9 @@ export function renderHomeView({ user, navigate, onStartVoiceSearch }) {
     tiles.push({ route: 'marcenaria', icon: '🪵', label: 'MARCENARIA', cls: '' });
     tiles.push({ route: 'conferencia', icon: '📋', label: 'CONFERÊNCIA', cls: 'accent-blue' });
     tiles.push({ route: 'painel', icon: '👔', label: 'PAINEL', cls: 'accent-green' });
-    tiles.push({ route: 'entradas', icon: '📦', label: 'ENTRADAS', cls: '' });
+    tiles.push({ route: 'pedidos', icon: '🧾', label: 'PEDIDOS', cls: '' });
+    tiles.push({ route: 'estoque', icon: '📦', label: 'ESTOQUE & SAÍDAS', cls: 'accent-green' });
+    tiles.push({ route: 'entradas', icon: '📥', label: 'ENTRADAS', cls: '' });
     tiles.push({ route: 'relatorios', icon: '📊', label: 'RELATÓRIOS', cls: '' });
     tiles.push({ route: 'produtos', icon: '🏷️', label: 'PRODUTOS', cls: '' });
     tiles.push({ route: 'usuarios', icon: '👥', label: 'USUÁRIOS', cls: 'accent-blue' });
@@ -71,20 +85,25 @@ export function renderHomeView({ user, navigate, onStartVoiceSearch }) {
       tiles.push({ route: 'marcenaria', icon: '🪵', label: 'MARCENARIA', cls: 'accent-orange' });
     }
     tiles.push({ route: 'producao-rapida', icon: '⚡', label: 'PRODUÇÃO RÁPIDA', cls: 'accent-green' });
+    tiles.push({ route: 'pedidos', icon: '🧾', label: 'PEDIDOS', cls: '' });
     tiles.push({ action: 'voice-search', icon: '🎙️', label: 'PESQUISAR POR VOZ', cls: '' });
     tiles.push({ route: 'quebras', icon: '⚠️', label: 'QUEBRAS', cls: '' });
     tiles.push({ route: 'historico', icon: '📋', label: 'HISTÓRICO', cls: '' });
   } else if (user.perfil === ROLES.CONFERENCIA) {
     tiles.push({ route: 'conferencia', icon: '📋', label: 'CONFERÊNCIA', cls: 'accent-blue' });
-    tiles.push({ route: 'entradas', icon: '📦', label: 'ENTRADAS', cls: 'accent-green' });
+    tiles.push({ route: 'estoque', icon: '📦', label: 'ESTOQUE & SAÍDAS', cls: 'accent-green' });
+    tiles.push({ route: 'pedidos', icon: '🧾', label: 'PEDIDOS', cls: '' });
+    tiles.push({ route: 'entradas', icon: '📥', label: 'ENTRADAS', cls: '' });
     tiles.push({ route: 'quebras', icon: '⚠️', label: 'QUEBRAS', cls: 'accent-orange' });
     tiles.push({ route: 'pesquisar', icon: '🔎', label: 'PESQUISAR', cls: '' });
     tiles.push({ route: 'historico', icon: '📑', label: 'HISTÓRICO', cls: '' });
   } else if (user.perfil === ROLES.PATRAO) {
     tiles.push({ route: 'painel', icon: '👔', label: 'PAINEL DO PATRÃO', cls: 'accent-green' });
+    tiles.push({ route: 'pedidos', icon: '🧾', label: 'PEDIDOS', cls: 'accent-blue' });
+    tiles.push({ route: 'estoque', icon: '📦', label: 'ESTOQUE & SAÍDAS', cls: '' });
     tiles.push({ route: 'premoldados', icon: '🧱', label: 'PRÉ-MOLDADOS', cls: '' });
     tiles.push({ route: 'marcenaria', icon: '🪵', label: 'MARCENARIA', cls: '' });
-    tiles.push({ route: 'entradas', icon: '📦', label: 'ENTRADAS', cls: '' });
+    tiles.push({ route: 'entradas', icon: '📥', label: 'ENTRADAS', cls: '' });
     tiles.push({ route: 'quebras', icon: '⚠️', label: 'QUEBRAS', cls: '' });
     tiles.push({ route: 'relatorios', icon: '📊', label: 'RELATÓRIOS', cls: '' });
     tiles.push({ route: 'pesquisar', icon: '🔎', label: 'PESQUISAR', cls: '' });

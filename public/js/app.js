@@ -1,4 +1,12 @@
-import { loadLocalState, saveLocalState, getSavedSessionUserId, setSavedSessionUserId, mutateAndQueue } from './db.js';
+import {
+  loadLocalState,
+  saveLocalState,
+  getSavedSessionUserId,
+  setSavedSessionUserId,
+  saveOfflineAuthVerifier,
+  verifyOfflineAuth,
+  mutateAndQueue
+} from './db.js';
 import { createSyncManager } from './sync.js';
 import { SECTORS, canAccessModule, getDefaultRouteForUser } from './logic.js';
 import { escapeHtml } from './utils.js';
@@ -13,6 +21,7 @@ import {
   renderBreakageHistoryView
 } from './ui/views-production.js';
 import { renderConferenceView, renderEntriesHistoryView } from './ui/views-conference.js';
+import { renderOrdersView, renderStockView } from './ui/views-orders.js';
 import { renderBossDashboardView } from './ui/views-boss.js';
 import { renderSearchView, renderHistoryView, renderReportsView } from './ui/views-search.js';
 import {
@@ -115,26 +124,62 @@ function openNotificationsDrawer() {
   });
 }
 
-function handleLogin(username, password, remember = true) {
-  const match = db.usuarios.find(
-    (u) => u.usuario.toLowerCase() === username.toLowerCase() && u.senha === password
-  );
-  if (!match) {
-    loginError = 'Usuário ou senha incorretos.';
-    render();
-    return;
+async function handleLogin(username, password, remember = true) {
+  let authenticatedUser = null;
+  let usedServer = false;
+
+  if (navigator.onLine) {
+    try {
+      const res = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password })
+      });
+      if (res.status === 401) {
+        const data = await res.json().catch(() => ({}));
+        loginError = data.error || 'Usuário ou senha incorretos.';
+        render();
+        return;
+      }
+      if (res.ok) {
+        const data = await res.json();
+        if (data.ok && data.user) {
+          usedServer = true;
+          authenticatedUser = data.user;
+          saveOfflineAuthVerifier(data.user.id, password);
+          const idx = db.usuarios.findIndex((u) => u.id === data.user.id);
+          if (idx >= 0) {
+            db.usuarios[idx] = { ...db.usuarios[idx], ...data.user };
+          } else {
+            db.usuarios.push(data.user);
+          }
+        }
+      }
+    } catch {
+      // Offline ou hospedagem estática sem /api: valida via cache/estado local abaixo
+    }
   }
-  if (match.ativo === false) {
-    loginError = 'Este usuário está inativo. Fale com o Administrador.';
-    render();
-    return;
+
+  if (!usedServer) {
+    const offAuth = verifyOfflineAuth(db, username, password);
+    if (!offAuth.ok) {
+      loginError = offAuth.error;
+      render();
+      return;
+    }
+    authenticatedUser = offAuth.user;
+    saveOfflineAuthVerifier(authenticatedUser.id, password);
   }
+
   loginError = '';
-  currentUser = match;
-  setSavedSessionUserId(match.id, remember);
-  currentRoute = getDefaultRouteForUser(match);
+  currentUser = authenticatedUser;
+  setSavedSessionUserId(authenticatedUser.id, remember);
+  currentRoute = getDefaultRouteForUser(authenticatedUser);
   routeParams = {};
   render();
+  if (navigator.onLine && syncManager) {
+    syncManager.syncNow();
+  }
 }
 
 function handleLogout() {
@@ -203,6 +248,12 @@ function render() {
       break;
     case 'entradas':
       view = renderEntriesHistoryView(ctx);
+      break;
+    case 'pedidos':
+      view = renderOrdersView(ctx);
+      break;
+    case 'estoque':
+      view = renderStockView(ctx);
       break;
     case 'painel':
       view = renderBossDashboardView(ctx);

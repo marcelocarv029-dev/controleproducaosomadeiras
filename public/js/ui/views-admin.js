@@ -1,4 +1,4 @@
-import { escapeHtml, formatDateBR, getLocalDateStr } from '../utils.js';
+import { escapeHtml, formatDateBR, formatNumber, getLocalDateStr, hashPassword } from '../utils.js';
 import {
   SECTORS,
   SECTOR_LABELS,
@@ -6,6 +6,7 @@ import {
   ROLE_LABELS,
   UNITS,
   computeProductionSummary,
+  estimateDbPayloadBytes,
   getRecordProduct
 } from '../logic.js';
 import {
@@ -14,6 +15,7 @@ import {
   closeModal,
   confirmDangerousAction,
   compressImageFile,
+  uploadOrKeepPhoto,
   renderStatusPill
 } from './components.js';
 import { PRODUCT_PHOTOS } from '../seed.js';
@@ -63,12 +65,17 @@ export function renderProductsView({ db, onMutate }) {
               <input id="pf-codigo" class="input" type="text" value="${escapeHtml(existing?.codigo || '')}" placeholder="Ex: PM001" />
             </div>
             <div class="field">
-              <label for="pf-ativo">Situação</label>
-              <select id="pf-ativo" class="select">
-                <option value="true" ${existing?.ativo !== false ? 'selected' : ''}>Ativo</option>
-                <option value="false" ${existing?.ativo === false ? 'selected' : ''}>Inativo</option>
-              </select>
+              <label for="pf-estoque-min">Estoque Mínimo (alerta)</label>
+              <input id="pf-estoque-min" class="input" type="number" min="0" step="any" inputmode="decimal" value="${existing?.estoqueMinimo ?? 0}" placeholder="0 = sem alerta" />
             </div>
+          </div>
+
+          <div class="field">
+            <label for="pf-ativo">Situação</label>
+            <select id="pf-ativo" class="select">
+              <option value="true" ${existing?.ativo !== false ? 'selected' : ''}>Ativo</option>
+              <option value="false" ${existing?.ativo === false ? 'selected' : ''}>Inativo</option>
+            </select>
           </div>
 
           <div class="field">
@@ -87,8 +94,9 @@ export function renderProductsView({ db, onMutate }) {
           const f = e.target.files?.[0];
           if (!f) return;
           try {
-            fotoData = await compressImageFile(f, 640);
-            prevImg.src = fotoData;
+            const compressed = await compressImageFile(f, 640);
+            prevImg.src = compressed;
+            fotoData = await uploadOrKeepPhoto(compressed, 'prod');
           } catch {
             showToast('Não foi possível processar a imagem', 'error');
           }
@@ -102,6 +110,7 @@ export function renderProductsView({ db, onMutate }) {
             setor: document.getElementById('pf-setor').value,
             unidade: document.getElementById('pf-unidade').value,
             codigo: document.getElementById('pf-codigo').value.trim(),
+            estoqueMinimo: Math.max(0, Number(document.getElementById('pf-estoque-min')?.value) || 0),
             descricao: document.getElementById('pf-desc').value.trim(),
             ativo: document.getElementById('pf-ativo').value === 'true',
             foto: fotoData
@@ -156,7 +165,7 @@ export function renderProductsView({ db, onMutate }) {
                 ${p.ativo === false ? renderStatusPill('red', 'INATIVO') : renderStatusPill('green', 'ATIVO')}
               </div>
               <div class="text-muted" style="font-size:0.84rem;font-weight:700;">
-                ${SECTOR_LABELS[p.setor]} • ${escapeHtml(p.codigo || 'S/C')} • ${escapeHtml(p.unidade)}
+                ${SECTOR_LABELS[p.setor]} • ${escapeHtml(p.codigo || 'S/C')} • ${escapeHtml(p.unidade)}${(Number(p.estoqueMinimo) || 0) > 0 ? ` • Mín: ${formatNumber(p.estoqueMinimo)}` : ''}
               </div>
               <div style="display:flex;gap:8px;margin-top:4px;">
                 <button type="button" class="btn btn-outline btn-sm btn-edit-prod" data-id="${p.id}" style="flex:1;">✏️ Editar</button>
@@ -291,11 +300,12 @@ export function renderUsersView({ db, onMutate }) {
             setor = 'AMBOS';
           }
 
+          const rawPass = document.getElementById('uf-senha').value;
           const payload = {
             id: existing?.id,
             nome: document.getElementById('uf-nome').value.trim(),
             usuario: document.getElementById('uf-usuario').value.trim(),
-            senha: document.getElementById('uf-senha').value,
+            senha: rawPass ? hashPassword(rawPass) : '',
             perfil,
             setor,
             ativo: document.getElementById('uf-ativo').value === 'true'
@@ -513,17 +523,40 @@ export function renderCorrectionAndAuditView({ db, onMutate }) {
 }
 
 export function renderSettingsView({ db, navigate, onSyncNow, onRestoreBackup, onMutate }) {
+  const metas = db.config?.metasDiarias || { PRE_MOLDADOS: 0, MARCENARIA: 0 };
+  const payloadKb = Math.round(estimateDbPayloadBytes(db) / 1024);
+
   return {
     html: `
       <div class="main-content main-narrow">
         <div class="page-header">
           <div>
             <h1 class="page-title">⚙️ CONFIGURAÇÕES</h1>
-            <div class="page-date">Administração, Backup e Sincronização</div>
+            <div class="page-date">Administração, Metas, Backup e Sincronização</div>
           </div>
         </div>
 
         <div class="stack">
+          <div class="card">
+            <h3 style="margin:0 0 8px;font-size:1.05rem;font-weight:800;">🎯 METAS DIÁRIAS POR SETOR</h3>
+            <p class="text-muted" style="margin:0 0 12px;font-size:0.86rem;font-weight:600;">
+              Defina a meta diária de produção (unidades) exibida no painel de cada setor. Deixe 0 para ocultar.
+            </p>
+            <form id="cfg-metas-form">
+              <div class="grid-2">
+                <div class="field">
+                  <label for="cfg-meta-pre">🧱 Meta Pré-Moldados / dia</label>
+                  <input id="cfg-meta-pre" type="number" min="0" step="any" inputmode="decimal" class="input" value="${metas.PRE_MOLDADOS || 0}" />
+                </div>
+                <div class="field">
+                  <label for="cfg-meta-mar">🪵 Meta Marcenaria / dia</label>
+                  <input id="cfg-meta-mar" type="number" min="0" step="any" inputmode="decimal" class="input" value="${metas.MARCENARIA || 0}" />
+                </div>
+              </div>
+              <button type="submit" class="btn btn-primary btn-block">💾 SALVAR METAS DIÁRIAS</button>
+            </form>
+          </div>
+
           <button type="button" class="btn btn-outline btn-block" id="cfg-products" style="justify-content:flex-start;">
             🏷️ Cadastro de Produtos e Fotos (${db.produtos.length})
           </button>
@@ -543,7 +576,7 @@ export function renderSettingsView({ db, navigate, onSyncNow, onRestoreBackup, o
           <div class="card" style="margin-top:8px;">
             <h3 style="margin:0 0 8px;font-size:1.05rem;font-weight:800;">💾 BACKUP E RESTAURAÇÃO</h3>
             <p class="text-muted" style="margin:0 0 12px;font-size:0.88rem;font-weight:600;">
-              Salve uma cópia completa de segurança ou restaure um arquivo JSON anterior.
+              Salve uma cópia completa de segurança ou restaure um arquivo JSON anterior. Base atual: <strong>${payloadKb} KB</strong>.
             </p>
             <div class="stack">
               <button type="button" class="btn btn-success btn-block" id="cfg-backup">
@@ -559,6 +592,19 @@ export function renderSettingsView({ db, navigate, onSyncNow, onRestoreBackup, o
       </div>
     `,
     mount: () => {
+      document.getElementById('cfg-metas-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!onMutate) return;
+        const metaPreMoldados = Math.max(0, Number(document.getElementById('cfg-meta-pre').value) || 0);
+        const metaMarcenaria = Math.max(0, Number(document.getElementById('cfg-meta-mar').value) || 0);
+        const res = await onMutate('SAVE_SETTINGS', { metaPreMoldados, metaMarcenaria });
+        if (res.ok) {
+          showToast('🎯 Metas diárias atualizadas!');
+        } else {
+          showToast(res.error || 'Erro ao salvar metas', 'error');
+        }
+      });
+
       document.getElementById('cfg-products')?.addEventListener('click', () => navigate('produtos'));
       document.getElementById('cfg-users')?.addEventListener('click', () => navigate('usuarios'));
       document.getElementById('cfg-audit')?.addEventListener('click', () => navigate('corrigir'));

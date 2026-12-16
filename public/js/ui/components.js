@@ -197,6 +197,23 @@ export function compressImageFile(file, maxDim = 640) {
   });
 }
 
+export async function uploadOrKeepPhoto(dataUrl, prefix = 'prod') {
+  if (!dataUrl || !dataUrl.startsWith('data:image/')) return dataUrl;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return dataUrl;
+  try {
+    const res = await fetch('/api/upload-photo', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dataUrl, prefix })
+    });
+    if (!res.ok) return dataUrl;
+    const data = await res.json();
+    return data?.url || dataUrl;
+  } catch {
+    return dataUrl;
+  }
+}
+
 export function openCorrectionModal({ rec, db, user, onMutate, onDone }) {
   const prodMap = new Map((db.produtos || []).map((p) => [p.id, p]));
   const prod = getRecordProduct(rec, prodMap);

@@ -8,6 +8,7 @@ import {
   SECTORS,
   SECTOR_LABELS,
   UNITS,
+  BREAKAGE_STAGES,
   computeProductionSummary,
   filterByPeriod,
   getAllowedSectorsForUser,
@@ -17,7 +18,7 @@ import {
   parseVoiceProduction,
   getRecordProduct
 } from '../logic.js';
-import { renderStatusPill, showToast, openModal, closeModal, compressImageFile, openCorrectionModal } from './components.js';
+import { renderStatusPill, showToast, openModal, closeModal, compressImageFile, uploadOrKeepPhoto, openCorrectionModal } from './components.js';
 import { startVoiceCapture } from '../voice.js';
 import { PRODUCT_PHOTOS } from '../seed.js';
 
@@ -98,8 +99,9 @@ export function openNewUnregisteredProductModal({ sector = SECTORS.MARCENARIA, o
         const f = e.target.files?.[0];
         if (!f) return;
         try {
-          fotoData = await compressImageFile(f, 640);
-          prevImg.src = fotoData;
+          const compressed = await compressImageFile(f, 640);
+          prevImg.src = compressed;
+          fotoData = await uploadOrKeepPhoto(compressed, 'unreg');
         } catch {
           showToast('Não foi possível processar a foto', 'error');
         }
@@ -437,6 +439,27 @@ export function renderSectorProductionView({ db, user, sector, navigate, onMutat
             <button type="button" class="btn btn-outline" id="btn-break-hist">📋 HIST. QUEBRAS</button>
           </div>
         ` : ''}
+
+        ${(() => {
+          const metaSetor = Number(db.config?.metasDiarias?.[sector]) || 0;
+          if (metaSetor <= 0) return '';
+          const totalHojeSetor = todayItems.reduce((acc, r) => acc + (Number(r.quantidade) || 0), 0);
+          const pct = Math.min(100, Math.round((totalHojeSetor / metaSetor) * 100));
+          const bateu = totalHojeSetor >= metaSetor;
+          return `
+            <div class="card" style="margin-bottom:14px;padding:12px 14px;">
+              <div class="row-between" style="margin-bottom:6px;">
+                <span class="fw-800" style="font-size:0.88rem;">🎯 META DIÁRIA DO SETOR</span>
+                <span class="fw-800" style="color:${bateu ? 'var(--green)' : 'var(--blue)'};">
+                  ${formatNumber(totalHojeSetor)} / ${formatNumber(metaSetor)} (${pct}%)${bateu ? ' ✅' : ''}
+                </span>
+              </div>
+              <div style="height:10px;border-radius:999px;background:var(--surface-alt);overflow:hidden;border:1px solid var(--border);">
+                <div style="height:100%;width:${pct}%;background:${bateu ? 'var(--green)' : 'var(--blue)'};transition:width 0.3s;"></div>
+              </div>
+            </div>
+          `;
+        })()}
 
         <div class="section-title">Produzidos hoje (${todayItems.length})</div>
 
@@ -992,8 +1015,15 @@ export function renderRegisterBreakageView({ db, user, params = {}, navigate, on
               </div>
 
               <div class="field">
-                <label for="brk-motivo">Motivo (opcional)</label>
-                <input id="brk-motivo" type="text" class="input" placeholder="Ex: Desenforma, trinca, transporte" />
+                <label for="brk-etapa">Etapa onde ocorreu a quebra</label>
+                <select id="brk-etapa" class="select">
+                  ${BREAKAGE_STAGES.map((st) => `<option value="${escapeHtml(st)}">${escapeHtml(st)}</option>`).join('')}
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="brk-motivo">Motivo / Observação (opcional)</label>
+                <input id="brk-motivo" type="text" class="input" placeholder="Ex: Trinca no manuseio" />
               </div>
 
               <button type="submit" class="btn btn-warning btn-block btn-lg">SALVAR QUEBRA</button>
@@ -1058,6 +1088,7 @@ export function renderRegisterBreakageView({ db, user, params = {}, navigate, on
         const res = await onMutate('REGISTER_BREAKAGE', {
           producaoId: rec.id,
           quantidade: qAdd,
+          etapa: document.getElementById('brk-etapa')?.value || 'Outro',
           motivo: document.getElementById('brk-motivo').value.trim() || 'Quebra operacional'
         });
         if (res.ok) {
@@ -1146,7 +1177,7 @@ export function renderBreakageHistoryView({ db, user, navigate }) {
                     📅 ${formatDateBR(q.data)} ${q.hora} • ${escapeHtml(resp)}
                   </div>
                   <div style="font-size:0.84rem;color:var(--amber);font-weight:700;margin-top:4px;">
-                    ⚠️ ${escapeHtml(q.motivo || 'Quebra')}
+                    ⚠️ ${q.etapa ? `[${escapeHtml(q.etapa)}] ` : ''}${escapeHtml(q.motivo || 'Quebra')}
                   </div>
                 </div>
               </div>

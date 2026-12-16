@@ -7,16 +7,22 @@ import { EventEmitter } from 'node:events';
 import { Writable } from 'node:stream';
 
 import { createInitialDatabase } from '../public/js/seed.js';
-import { getLocalDateStr } from '../public/js/utils.js';
+import { getLocalDateStr, hashPassword, verifyPassword } from '../public/js/utils.js';
 import {
   SECTORS,
   ROLES,
   PROD_STATUS,
   computeProductionSummary,
   computeDashboardKpis,
+  computeOrdersSummary,
+  computeStockBalances,
+  computeBreakageRanking,
   parseVoiceProduction,
   executeGlobalSearch,
   applySyncOp,
+  authenticateUser,
+  sanitizeStateForClient,
+  canAccessModule,
   canEditEntry,
   canRegisterProduction,
   getDefaultRouteForUser,
@@ -26,7 +32,8 @@ import { createAppServer } from '../server.mjs';
 import {
   getSupabaseConfig,
   loadSupabaseState,
-  syncOpsWithSupabase
+  syncOpsWithSupabase,
+  uploadPhotoToSupabaseStorage
 } from '../api/_lib/supabaseStore.js';
 import healthHandler from '../api/health.js';
 
@@ -818,4 +825,192 @@ test('Correção de erro: Editar quantidade e tipo de destino (CORRECT_PRODUCTIO
   assert.equal(reg.quantidadeAproveitavel, 30);
   assert.equal(reg.tipoDestino, 'PEDIDO');
   assert.equal(reg.numeroPedido, '12345');
+});
+
+test('Autenticação com hash SHA-256, /api/login e sanitização de senhas na API', async () => {
+  const hash = hashPassword('minhaSenha123');
+  assert.ok(hash.startsWith('sha256$'));
+  assert.equal(verifyPassword('minhaSenha123', hash), true);
+  assert.equal(verifyPassword('errada', hash), false);
+
+  const db = createInitialDatabase();
+  const authOk = authenticateUser(db, 'admin', '123');
+  assert.equal(authOk.ok, true);
+  assert.equal(authOk.upgraded, true);
+  assert.equal(authOk.user.senha, undefined);
+  assert.equal(authOk.user.senhaHash, undefined);
+
+  const sanitized = sanitizeStateForClient(db);
+  assert.equal(sanitized.usuarios[0].senhaHash, undefined);
+  assert.equal(sanitized.usuarios[1].senha, undefined);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-auth-'));
+  const tmpDb = path.join(tmpDir, 'db.json');
+  const server = createAppServer({ dbFilePath: tmpDb });
+
+  try {
+    const stateRes = await invokeServer(server, { method: 'GET', url: '/api/state' });
+    const stateData = JSON.parse(stateRes.body);
+    assert.equal(stateData.ok, true);
+    assert.ok(stateData.state.usuarios.every((u) => u.senha === undefined && u.senhaHash === undefined));
+
+    const badLogin = await invokeServer(server, {
+      method: 'POST',
+      url: '/api/login',
+      body: { username: 'admin', password: 'wrong' }
+    });
+    assert.equal(badLogin.status, 401);
+
+    const goodLogin = await invokeServer(server, {
+      method: 'POST',
+      url: '/api/login',
+      body: { username: 'admin', password: '123' }
+    });
+    assert.equal(goodLogin.status, 200);
+    const loginJson = JSON.parse(goodLogin.body);
+    assert.equal(loginJson.ok, true);
+    assert.equal(loginJson.user.usuario, 'admin');
+    assert.equal(loginJson.user.senha, undefined);
+    assert.equal(loginJson.user.senhaHash, undefined);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Pedidos: acompanhamento por número, entrega e reabertura (MARK_ORDER_DELIVERED / REOPEN_ORDER)', () => {
+  const db = createTestDatabase();
+  assert.equal(canAccessModule(db.usuarios.find((u) => u.perfil === ROLES.PRODUCAO), 'pedidos'), true);
+
+  const r1 = applySyncOp(db, {
+    opId: 'op_ped_1',
+    type: 'SAVE_PRODUCTION',
+    actorId: 'usr_mar',
+    payload: { produtoId: 'prd_porta080', quantidade: 5, tipoDestino: 'PEDIDO', numeroPedido: '5001' }
+  });
+  assert.equal(r1.ok, true);
+
+  let orders = computeOrdersSummary(db);
+  assert.equal(orders.length, 1);
+  assert.equal(orders[0].numeroPedido, '5001');
+  assert.equal(orders[0].orderStatus, 'PRODUZINDO');
+
+  applySyncOp(db, {
+    opId: 'op_ped_conf',
+    type: 'CONFIRM_CONFERENCE',
+    actorId: 'usr_conf',
+    payload: { producaoId: r1.record.id, quantidadeConferida: 5 }
+  });
+  applySyncOp(db, {
+    opId: 'op_ped_ent',
+    type: 'MARK_ENTRY',
+    actorId: 'usr_conf',
+    payload: { producaoId: r1.record.id }
+  });
+
+  orders = computeOrdersSummary(db);
+  assert.equal(orders[0].orderStatus, 'PRONTO');
+
+  const deliv = applySyncOp(db, {
+    opId: 'op_ped_deliv',
+    type: 'MARK_ORDER_DELIVERED',
+    actorId: 'usr_conf',
+    payload: { numeroPedido: '5001', observacao: 'Caminhão placa XYZ' }
+  });
+  assert.equal(deliv.ok, true);
+
+  orders = computeOrdersSummary(db);
+  assert.equal(orders[0].orderStatus, 'ENTREGUE');
+
+  const reopen = applySyncOp(db, {
+    opId: 'op_ped_reopen',
+    type: 'REOPEN_ORDER',
+    actorId: 'usr_admin',
+    payload: { numeroPedido: '5001' }
+  });
+  assert.equal(reopen.ok, true);
+  orders = computeOrdersSummary(db);
+  assert.equal(orders[0].orderStatus, 'PRONTO');
+});
+
+test('Saldo de Estoque, Saídas, Estorno e Alerta de Estoque Mínimo', () => {
+  const db = createTestDatabase();
+
+  const prdRes = applySyncOp(db, {
+    opId: 'op_prd_min',
+    type: 'SAVE_PRODUCT',
+    actorId: 'usr_admin',
+    payload: { id: 'prd_canaleta14', nome: 'Canaleta 14', setor: SECTORS.PRE_MOLDADOS, unidade: 'UN', codigo: 'PM001', estoqueMinimo: 100 }
+  });
+  assert.equal(prdRes.ok, true);
+  assert.equal(prdRes.produto.estoqueMinimo, 100);
+
+  db.entradas.push({ id: 'ent_stk_1', produtoId: 'prd_canaleta14', producaoId: 'reg_hoje_1', quantidade: 112 });
+
+  let bal = computeStockBalances(db).find((b) => b.produto.id === 'prd_canaleta14');
+  assert.equal(bal.saldo, 112);
+  assert.equal(bal.abaixoMinimo, false);
+
+  const exitRes = applySyncOp(db, {
+    opId: 'op_stk_exit',
+    type: 'REGISTER_STOCK_EXIT',
+    actorId: 'usr_conf',
+    payload: { produtoId: 'prd_canaleta14', quantidade: 30, destino: 'Cliente Obra A', numeroPedido: '777' }
+  });
+  assert.equal(exitRes.ok, true);
+
+  bal = computeStockBalances(db).find((b) => b.produto.id === 'prd_canaleta14');
+  assert.equal(bal.totalEntradas, 112);
+  assert.equal(bal.totalSaidas, 30);
+  assert.equal(bal.saldo, 82);
+  assert.equal(bal.abaixoMinimo, true);
+
+  const undoExit = applySyncOp(db, {
+    opId: 'op_stk_undo',
+    type: 'DELETE_STOCK_EXIT',
+    actorId: 'usr_conf',
+    payload: { saidaId: exitRes.saida.id }
+  });
+  assert.equal(undoExit.ok, true);
+  bal = computeStockBalances(db).find((b) => b.produto.id === 'prd_canaleta14');
+  assert.equal(bal.saldo, 112);
+});
+
+test('Etapas de quebra, Ranking de quebras, Metas diárias e Upload de foto para Supabase Storage', async () => {
+  const db = createTestDatabase();
+
+  const brk = applySyncOp(db, {
+    opId: 'op_brk_stage',
+    type: 'REGISTER_BREAKAGE',
+    actorId: 'usr_pre',
+    payload: { producaoId: 'reg_hoje_2', quantidade: 5, etapa: 'Desenforma', motivo: 'Trinca' }
+  });
+  assert.equal(brk.ok, true);
+  assert.equal(brk.quebra.etapa, 'Desenforma');
+
+  const ranking = computeBreakageRanking(db.producoes, db.quebras, db.produtos);
+  assert.ok(ranking.productRanking.length >= 2);
+  assert.equal(ranking.byStage[0].etapa, 'Desenforma');
+  assert.equal(ranking.byStage[0].quantidade, 5);
+
+  const cfgRes = applySyncOp(db, {
+    opId: 'op_cfg_1',
+    type: 'SAVE_SETTINGS',
+    actorId: 'usr_admin',
+    payload: { metaPreMoldados: 300, metaMarcenaria: 40 }
+  });
+  assert.equal(cfgRes.ok, true);
+  assert.equal(db.config.metasDiarias.PRE_MOLDADOS, 300);
+  assert.equal(db.config.metasDiarias.MARCENARIA, 40);
+
+  const uploaded = await uploadPhotoToSupabaseStorage(
+    'data:image/png;base64,iVBORw0KGgo=',
+    'prod',
+    async (url) => {
+      assert.ok(url.includes('/storage/v1/object/product-photos/'));
+      return { ok: true, status: 200 };
+    },
+    { SUPABASE_URL: 'https://demo.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'sb_secret_key' }
+  );
+  assert.equal(uploaded.storage, 'supabase');
+  assert.ok(uploaded.url.startsWith('https://demo.supabase.co/storage/v1/object/public/product-photos/'));
 });
