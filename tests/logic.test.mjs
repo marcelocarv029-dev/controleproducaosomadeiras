@@ -16,6 +16,7 @@ import {
   computeDashboardKpis,
   computeOrdersSummary,
   computeSalesOrders,
+  parseOrderScreenshotText,
   computeStockBalances,
   computeBreakageRanking,
   formatMarceneiros,
@@ -1219,4 +1220,20 @@ test('Marceneiro atualiza status e seleciona marceneiros direto no item do Termo
   ord = computeSalesOrders(db).find((o) => o.numeroPedido === '116585');
   assert.equal(ord.orderStatus, 'PRONTO');
   assert.ok(db.notificacoes.some((n) => n.tipo === 'PEDIDO_PRONTO' && n.refId === '116585'));
+});
+
+test('Leitura de print de pedido (parseOrderScreenshotText) extrai nome e quantidade', () => {
+  const sample = `
+    PEDIDO 116585
+    CLIENTE: MARIA
+    2x PORTA MODELO H 80X2,10
+    50 CANELETA 15X15X25 R$ 4,50
+    ADUELA 14CM - 3 UN
+    TOTAL R$ 520,00
+  `;
+  const items = parseOrderScreenshotText(sample);
+  assert.equal(items.length, 3);
+  assert.deepEqual(items[0], { nomeProduto: 'PORTA MODELO H 80X2,10', quantidade: 2 });
+  assert.deepEqual(items[1], { nomeProduto: 'CANELETA 15X15X25', quantidade: 50 });
+  assert.deepEqual(items[2], { nomeProduto: 'ADUELA 14CM', quantidade: 3 });
 });

@@ -15,6 +15,7 @@ import {
   TERM_SERVICES,
   computeStockBalances,
   computeSalesOrders,
+  parseOrderScreenshotText,
   canAccessModule,
   canManageTerms,
   canUndoStockExit,
@@ -947,6 +948,17 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
               </div>
 
               <div class="section-title" style="margin-top:8px;">Produtos / Serviços do Termo (${draftItems.length})</div>
+
+              <div style="margin-bottom:12px;">
+                <label class="btn btn-soft-blue btn-block" style="cursor:pointer;">
+                  📸 IMPORTAR PRINT DO PEDIDO (LER ITENS)
+                  <input id="trm-import-print" type="file" accept="image/*" style="display:none;" />
+                </label>
+                <div class="text-muted" style="font-size:0.76rem;font-weight:600;text-align:center;margin-top:4px;">
+                  Envia a foto/print do pedido e extrai automaticamente nome e quantidade (com opção de deletar itens).
+                </div>
+              </div>
+
               <div id="trm-items-wrap" class="stack" style="margin-bottom:12px;">
                 ${draftItems.map((it, idx) => `
                   <div class="card" style="background:var(--surface-alt);padding:12px;" data-item-idx="${idx}">
@@ -1163,6 +1175,146 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
               syncHeaderFields();
               draftItems.splice(Number(btn.dataset.idx), 1);
               drawForm();
+            });
+          });
+
+          document.getElementById('trm-import-print')?.addEventListener('change', async (e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (!file) return;
+            syncHeaderFields();
+
+            let parsedRows = [];
+            let rawText = '';
+
+            openModal({
+              title: '📸 Lendo Print do Pedido',
+              bodyHtml: `
+                <div id="ocr-loading" style="text-align:center;padding:18px 8px;">
+                  <div style="font-size:2rem;margin-bottom:8px;">🔎</div>
+                  <div class="fw-800" id="ocr-status">Carregando leitor de texto...</div>
+                  <div style="height:8px;border-radius:999px;background:var(--surface-alt);overflow:hidden;margin-top:12px;border:1px solid var(--border);">
+                    <div id="ocr-bar" style="height:100%;width:12%;background:var(--blue);transition:width 0.2s;"></div>
+                  </div>
+                </div>
+                <div id="ocr-review" style="display:none;">
+                  <p class="text-muted" style="margin:0 0 10px;font-size:0.84rem;font-weight:600;">
+                    Confira os itens lidos (nome e quantidade). Você pode editar ou deletar antes de adicionar ao termo:
+                  </p>
+                  <div id="ocr-items-list" class="stack" style="gap:8px;margin-bottom:10px;max-height:46vh;overflow-y:auto;"></div>
+                  <button type="button" class="btn btn-outline btn-sm btn-block" id="ocr-add-row" style="margin-bottom:10px;">+ Adicionar linha</button>
+                  <details style="margin-bottom:12px;">
+                    <summary class="text-muted" style="cursor:pointer;font-size:0.8rem;font-weight:700;">Ver / editar texto lido</summary>
+                    <textarea id="ocr-raw-text" class="textarea" style="margin-top:6px;min-height:80px;font-size:0.82rem;"></textarea>
+                    <button type="button" class="btn btn-outline btn-sm" id="ocr-reparse" style="margin-top:6px;">Reprocessar texto</button>
+                  </details>
+                  <button type="button" class="btn btn-success btn-block btn-lg" id="ocr-confirm">
+                    ✅ ADICIONAR ITENS AO TERMO
+                  </button>
+                </div>
+              `,
+              onMount: async () => {
+                const statusEl = document.getElementById('ocr-status');
+                const barEl = document.getElementById('ocr-bar');
+                const loadEl = document.getElementById('ocr-loading');
+                const revEl = document.getElementById('ocr-review');
+                const listEl = document.getElementById('ocr-items-list');
+                const rawEl = document.getElementById('ocr-raw-text');
+
+                const renderParsedRows = () => {
+                  if (!listEl) return;
+                  if (parsedRows.length === 0) {
+                    listEl.innerHTML = `<div class="empty-state" style="padding:14px;">Nenhum item detectado automaticamente. Adicione manualmente abaixo.</div>`;
+                    return;
+                  }
+                  listEl.innerHTML = parsedRows.map((row, idx) => `
+                    <div style="display:flex;gap:6px;align-items:center;background:var(--surface-alt);padding:8px;border-radius:10px;border:1px solid var(--border);">
+                      <input type="text" class="input ocr-row-nome" data-idx="${idx}" value="${escapeHtml(row.nomeProduto)}" placeholder="Nome do produto" style="flex:1;min-height:38px;padding:6px 10px;" />
+                      <input type="number" min="0.01" step="any" class="input ocr-row-qty" data-idx="${idx}" value="${row.quantidade}" placeholder="Qtd" style="width:76px;min-height:38px;padding:6px 8px;text-align:center;font-weight:800;" />
+                      <button type="button" class="btn btn-danger btn-sm ocr-row-del" data-idx="${idx}" title="Deletar item" style="min-height:38px;padding:0 10px;">🗑️</button>
+                    </div>
+                  `).join('');
+
+                  listEl.querySelectorAll('.ocr-row-nome').forEach((inp) => {
+                    inp.addEventListener('input', () => {
+                      parsedRows[Number(inp.dataset.idx)].nomeProduto = inp.value;
+                    });
+                  });
+                  listEl.querySelectorAll('.ocr-row-qty').forEach((inp) => {
+                    inp.addEventListener('input', () => {
+                      parsedRows[Number(inp.dataset.idx)].quantidade = Number(inp.value) || 0;
+                    });
+                  });
+                  listEl.querySelectorAll('.ocr-row-del').forEach((btn) => {
+                    btn.addEventListener('click', () => {
+                      parsedRows.splice(Number(btn.dataset.idx), 1);
+                      renderParsedRows();
+                    });
+                  });
+                };
+
+                try {
+                  const dataUrl = await compressImageFile(file, 1400);
+                  if (statusEl) statusEl.textContent = 'Analisando imagem do pedido...';
+                  if (barEl) barEl.style.width = '25%';
+
+                  const TesseractMod = await import('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js');
+                  const createWorker = TesseractMod.createWorker || TesseractMod.default?.createWorker;
+                  const worker = await createWorker('por', 1, {
+                    logger: (m) => {
+                      if (m?.progress != null && barEl) {
+                        barEl.style.width = `${Math.max(20, Math.round(m.progress * 100))}%`;
+                      }
+                      if (m?.status && statusEl) {
+                        statusEl.textContent = m.status === 'recognizing text' ? 'Lendo texto dos itens...' : 'Preparando leitor...';
+                      }
+                    }
+                  });
+                  const ocrRes = await worker.recognize(dataUrl);
+                  await worker.terminate();
+                  rawText = ocrRes?.data?.text || '';
+                } catch {
+                  rawText = '';
+                  showToast('Não foi possível ler o print automaticamente. Você pode colar o texto ou adicionar os itens manualmente.', 'warning', 4000);
+                }
+
+                parsedRows = parseOrderScreenshotText(rawText);
+                if (rawEl) rawEl.value = rawText;
+                if (loadEl) loadEl.style.display = 'none';
+                if (revEl) revEl.style.display = 'block';
+                renderParsedRows();
+
+                document.getElementById('ocr-add-row')?.addEventListener('click', () => {
+                  parsedRows.push({ nomeProduto: '', quantidade: 1 });
+                  renderParsedRows();
+                });
+
+                document.getElementById('ocr-reparse')?.addEventListener('click', () => {
+                  parsedRows = parseOrderScreenshotText(rawEl?.value || '');
+                  renderParsedRows();
+                });
+
+                document.getElementById('ocr-confirm')?.addEventListener('click', () => {
+                  const valid = parsedRows
+                    .map((r) => ({ nomeProduto: String(r.nomeProduto || '').trim(), quantidade: Number(r.quantidade) }))
+                    .filter((r) => r.nomeProduto && Number.isFinite(r.quantidade) && r.quantidade > 0);
+                  if (valid.length === 0) {
+                    showToast('Adicione pelo menos um item válido.', 'warning');
+                    return;
+                  }
+                  const hasOnlyBlank = draftItems.length === 1 && !String(draftItems[0].nomeProduto || '').trim();
+                  const newItems = valid.map((r) => createEmptyItem({
+                    nomeProduto: r.nomeProduto,
+                    quantidade: r.quantidade,
+                    setor: SECTORS.MARCENARIA,
+                    unidade: 'UN'
+                  }));
+                  draftItems = hasOnlyBlank ? newItems : [...draftItems, ...newItems];
+                  closeModal();
+                  drawForm();
+                  showToast(`✅ ${newItems.length} item(ns) importado(s) do print!`);
+                });
+              }
             });
           });
 

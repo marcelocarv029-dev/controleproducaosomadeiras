@@ -754,6 +754,68 @@ export function computeSalesOrders(db, refDate = new Date()) {
   });
 }
 
+/**
+ * Extrai pares simples { nomeProduto, quantidade } de texto OCR de print de pedido.
+ */
+export function parseOrderScreenshotText(rawText) {
+  const lines = String(rawText || '')
+    .split(/\r?\n/)
+    .map((l) => l.replace(/[|•·▪►]+/g, ' ').replace(/\s+/g, ' ').trim())
+    .filter((l) => l.length >= 2);
+
+  const noiseRe = /^(pedido|cliente|data|emissao|prazo|telefone|fone|cpf|cnpj|endereco|bairro|cidade|subtotal|total|desconto|frete|pagamento|obs|observa|assinatura|vendedor|pagina|orcamento|valor|preco|unit|item|descricao|qtd|quant)\b/i;
+  const items = [];
+
+  for (const rawLine of lines) {
+    // Remove preços isolados tipo R$ 120,00 no final
+    const line = rawLine.replace(/R\$\s*\d{1,3}(?:\.\d{3})*(?:,\d{2})?/gi, '').trim();
+    if (!line || line.length < 2) continue;
+    const norm = normalizeText(line);
+    if (noiseRe.test(norm)) continue;
+    if (!/[a-zA-ZÀ-ÿ]/.test(line)) continue;
+
+    let qty = null;
+    let nome = line;
+
+    // Caso 1: "2x PORTA ..." ou "2 UN PORTA ..." ou "10 PORTA ..."
+    let m = line.match(/^(\d+(?:[.,]\d+)?)\s*(?:x|un|und|unid|p[çc]s?|m2|m²|m|kg|jogos?|dz)?\s*[-–:]?\s+(.+)$/i);
+    if (m) {
+      const candidateQty = Number(m[1].replace(',', '.'));
+      const candidateName = m[2].trim();
+      if (Number.isFinite(candidateQty) && candidateQty > 0 && candidateName.length >= 2 && /[a-zA-ZÀ-ÿ]/.test(candidateName)) {
+        qty = candidateQty;
+        nome = candidateName;
+      }
+    }
+
+    // Caso 2: "PORTA MODELO H 80X2,10 - 2" ou "PORTA MODELO H 2 UN"
+    if (qty === null) {
+      m = line.match(/^(.+?)\s+(?:[-–:]\s*)?(\d+(?:[.,]\d+)?)\s*(?:un|und|unid|p[çc]s?|m2|m²|m|kg|jogos?|dz|x)?$/i);
+      if (m) {
+        const candidateName = m[1].replace(/[-–:,\s]+$/, '').trim();
+        const candidateQty = Number(m[2].replace(',', '.'));
+        if (Number.isFinite(candidateQty) && candidateQty > 0 && candidateName.length >= 2 && /[a-zA-ZÀ-ÿ]/.test(candidateName)) {
+          qty = candidateQty;
+          nome = candidateName;
+        }
+      }
+    }
+
+    if (qty === null) {
+      qty = 1;
+      nome = line;
+    }
+
+    // Limpa sobras de pontuação no início/fim do nome
+    nome = nome.replace(/^[\s\-–:,.;]+|[\s\-–:,.;]+$/g, '').trim();
+    if (nome.length >= 2 && qty > 0) {
+      items.push({ nomeProduto: nome, quantidade: qty });
+    }
+  }
+
+  return items;
+}
+
 export function computeBreakageRanking(producoes = [], quebras = [], produtos = []) {
   const prodMap = new Map((produtos || []).map((p) => [p.id, p]));
   const byProd = new Map();
