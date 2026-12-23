@@ -15,14 +15,18 @@ import {
   computeProductionSummary,
   computeDashboardKpis,
   computeOrdersSummary,
+  computeSalesOrders,
   computeStockBalances,
   computeBreakageRanking,
+  formatMarceneiros,
   parseVoiceProduction,
   executeGlobalSearch,
   applySyncOp,
   authenticateUser,
   sanitizeStateForClient,
   canAccessModule,
+  canManageTerms,
+  canUndoStockExit,
   canEditEntry,
   canRegisterProduction,
   getDefaultRouteForUser,
@@ -1023,4 +1027,132 @@ test('Fuso horário de Brasília (America/Sao_Paulo) evita virada de dia antecip
   const bounds = getMonthBounds(lateNightUtc, 0);
   assert.equal(bounds.start, '2026-12-01');
   assert.equal(bounds.end, '2026-12-31');
+});
+
+test('Vendedor: baixa de venda valida saldo (10 -> 5), bloqueia acima do disponível e controla permissões', () => {
+  const db = createTestDatabase();
+  const vendedor = { id: 'usr_vend', nome: 'Ana Vendedora', usuario: 'ana', perfil: ROLES.VENDEDOR, setor: 'AMBOS', ativo: true };
+  db.usuarios.push(vendedor);
+
+  assert.equal(getDefaultRouteForUser(vendedor), 'vendedor');
+  assert.equal(canAccessModule(vendedor, 'vendedor'), true);
+  assert.equal(canAccessModule(vendedor, 'termos'), true);
+  assert.equal(canAccessModule(vendedor, 'estoque'), true);
+  assert.equal(canAccessModule(vendedor, 'pedidos'), true);
+  assert.equal(canAccessModule(vendedor, 'usuarios'), false);
+  assert.equal(canAccessModule(vendedor, 'produtos'), false);
+  assert.equal(canManageTerms(vendedor), true);
+  assert.equal(canUndoStockExit(vendedor), false);
+
+  db.produtos.push({ id: 'prd_viga', nome: 'Viga de Laje', setor: SECTORS.PRE_MOLDADOS, unidade: 'UN', codigo: 'PM900', ativo: true, foto: '' });
+  db.entradas.push({ id: 'ent_viga', produtoId: 'prd_viga', quantidade: 10 });
+
+  const failOver = applySyncOp(db, {
+    opId: 'op_sell_over',
+    type: 'REGISTER_STOCK_EXIT',
+    actorId: vendedor.id,
+    actorName: vendedor.nome,
+    payload: { produtoId: 'prd_viga', quantidade: 12, origem: 'venda', validarSaldo: true }
+  });
+  assert.equal(failOver.ok, false);
+  assert.match(failOver.error, /Saldo insuficiente/i);
+
+  const okSell = applySyncOp(db, {
+    opId: 'op_sell_5',
+    type: 'REGISTER_STOCK_EXIT',
+    actorId: vendedor.id,
+    actorName: vendedor.nome,
+    payload: { produtoId: 'prd_viga', quantidade: 5, destino: 'VENDA — MARIA', numeroPedido: '116655', origem: 'venda', validarSaldo: true }
+  });
+  assert.equal(okSell.ok, true);
+
+  const bal = computeStockBalances(db).find((b) => b.produto.id === 'prd_viga');
+  assert.equal(bal.saldo, 5);
+  assert.equal(db.saidas[0].origem, 'venda');
+});
+
+test('Termo de Produção e múltiplos marceneiros: AGUARDANDO -> PRODUZINDO -> PRONTO', () => {
+  const db = createTestDatabase();
+  db.usuarios.push(
+    { id: 'usr_mar_2', nome: 'João Marceneiro', usuario: 'joao', perfil: ROLES.PRODUCAO, setor: SECTORS.MARCENARIA, ativo: true },
+    { id: 'usr_vend', nome: 'Ana Vendedora', usuario: 'ana', perfil: ROLES.VENDEDOR, setor: 'AMBOS', ativo: true }
+  );
+
+  const trmRes = applySyncOp(db, {
+    opId: 'op_trm_1',
+    type: 'SAVE_PRODUCTION_TERM',
+    actorId: 'usr_vend',
+    actorName: 'Ana Vendedora',
+    payload: {
+      cliente: 'MARIA',
+      numeroPedido: '116655',
+      prazo: '2026-12-20',
+      itens: [
+        {
+          produtoId: 'prd_porta080',
+          nomeProduto: 'PORTA MODELO H 80X2,10',
+          setor: SECTORS.MARCENARIA,
+          quantidade: 2,
+          unidade: 'UN',
+          servico: 'Instalação',
+          marceneiroIds: ['usr_mar', 'usr_mar_2']
+        }
+      ]
+    }
+  });
+  assert.equal(trmRes.ok, true);
+  assert.deepEqual(trmRes.termo.itens[0].marceneiroIds, ['usr_mar', 'usr_mar_2']);
+
+  let orders = computeSalesOrders(db, new Date('2026-12-22T15:00:00Z'));
+  let maria = orders.find((o) => o.numeroPedido === '116655');
+  assert.ok(maria);
+  assert.equal(maria.orderStatus, 'AGUARDANDO');
+  assert.equal(maria.atrasado, true);
+
+  const pRes = applySyncOp(db, {
+    opId: 'op_prod_maria',
+    type: 'SAVE_PRODUCTION',
+    actorId: 'usr_mar',
+    payload: {
+      produtoId: 'prd_porta080',
+      quantidade: 2,
+      tipoDestino: 'PEDIDO',
+      numeroPedido: '116655',
+      marceneiroIds: ['usr_mar', 'usr_mar_2']
+    }
+  });
+  assert.equal(pRes.ok, true);
+  assert.equal(formatMarceneiros(pRes.record), 'Produção Marcenaria, João Marceneiro');
+
+  orders = computeSalesOrders(db, new Date('2026-12-22T15:00:00Z'));
+  maria = orders.find((o) => o.numeroPedido === '116655');
+  assert.equal(maria.orderStatus, 'PRODUZINDO');
+
+  applySyncOp(db, {
+    opId: 'op_conf_maria',
+    type: 'CONFIRM_CONFERENCE',
+    actorId: 'usr_conf',
+    payload: { producaoId: pRes.record.id, quantidadeConferida: 2 }
+  });
+  applySyncOp(db, {
+    opId: 'op_ent_maria',
+    type: 'MARK_ENTRY',
+    actorId: 'usr_conf',
+    payload: { producaoId: pRes.record.id }
+  });
+
+  orders = computeSalesOrders(db, new Date('2026-12-22T15:00:00Z'));
+  maria = orders.find((o) => o.numeroPedido === '116655');
+  assert.equal(maria.orderStatus, 'PRONTO');
+  assert.equal(maria.atrasado, false);
+  assert.ok(db.notificacoes.some((n) => n.tipo === 'PEDIDO_PRONTO' && n.refId === '116655'));
+
+  const cancelRes = applySyncOp(db, {
+    opId: 'op_trm_cancel',
+    type: 'CANCEL_PRODUCTION_TERM',
+    actorId: 'usr_vend',
+    payload: { termoId: trmRes.termo.id, motivo: 'Teste cancelamento' }
+  });
+  assert.equal(cancelRes.ok, true);
+  assert.equal(db.termosProducao[0].status, 'CANCELADO');
 });

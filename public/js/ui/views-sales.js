@@ -1,0 +1,1139 @@
+import {
+  escapeHtml,
+  formatDateBR,
+  formatNumber,
+  getLocalDateStr,
+  getLocalTimeStr,
+  normalizeText,
+  generateId
+} from '../utils.js';
+import {
+  SECTORS,
+  SECTOR_LABELS,
+  SECTOR_SHORT,
+  UNITS,
+  TERM_SERVICES,
+  computeStockBalances,
+  computeSalesOrders,
+  canManageTerms,
+  canUndoStockExit,
+  getMarceneirosList
+} from '../logic.js';
+import {
+  renderStatusPill,
+  openModal,
+  closeModal,
+  showToast,
+  confirmDangerousAction
+} from './components.js';
+
+function copyTextToClipboard(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    return navigator.clipboard.writeText(text).then(() => true).catch(() => false);
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return Promise.resolve(ok);
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
+export function buildOrderWhatsappText(order) {
+  const statusLabel = order.orderStatus === 'PRONTO'
+    ? 'PRONTO ✅'
+    : order.orderStatus === 'PRODUZINDO'
+      ? 'EM PRODUÇÃO 🟠'
+      : 'AGUARDANDO PRODUÇÃO 🟡';
+
+  const lines = [];
+  lines.push(`*PEDIDO #${order.numeroPedido}*${order.cliente ? ` — ${order.cliente}` : ''}`);
+  lines.push(`Status: *${statusLabel}*${order.atrasado ? ' (ATRASADO ⚠️)' : ''}`);
+  if (order.prazo) lines.push(`Prazo: ${formatDateBR(order.prazo)}`);
+
+  if (order.itensProgresso?.length > 0) {
+    lines.push('');
+    lines.push('*Itens:*');
+    for (const it of order.itensProgresso) {
+      const ico = it.itemStatus === 'PRONTO' ? '✅' : it.itemStatus === 'PRODUZINDO' ? '🟠' : '🟡';
+      const srv = it.servico && it.servico !== 'Sem serviço' ? ` | Serviço: ${it.servico}` : '';
+      const marc = it.marceneirosNomes?.length ? ` | Marceneiro(s): ${it.marceneirosNomes.join(', ')}` : '';
+      lines.push(`${ico} ${it.nomeProduto} — ${formatNumber(it.qtdPronta)}/${formatNumber(it.quantidade)} ${it.unidade}${srv}${marc}`);
+    }
+  } else if (order.prodRecs?.length > 0) {
+    lines.push('');
+    lines.push(`Produzido: ${formatNumber(order.totalAproveitavel)} | Pronto: ${formatNumber(order.totalEntradas)}`);
+    if (order.marceneiros?.length) {
+      lines.push(`Marceneiro(s): ${order.marceneiros.join(', ')}`);
+    }
+  }
+
+  return lines.join('\n');
+}
+
+export function openPrintTermView(termo, onClose) {
+  const existing = document.getElementById('print-term-sheet');
+  if (existing) existing.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'print-term-sheet';
+  overlay.className = 'print-term-overlay';
+  overlay.innerHTML = `
+    <div class="print-term-actions no-print">
+      <button type="button" class="btn btn-primary btn-sm" id="pt-do-print">🖨️ IMPRIMIR / PDF</button>
+      <button type="button" class="btn btn-outline btn-sm" id="pt-close">✕ Fechar</button>
+    </div>
+    <div class="print-term-page">
+      <div class="print-doc-header" style="border-bottom:2px solid #111;padding-bottom:10px;margin-bottom:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+          <div>
+            <div style="font-size:1.3rem;font-weight:900;color:#0F172A;">SOMADEIRAS — PRÉ-MOLDADOS &amp; MARCENARIA</div>
+            <div style="font-size:1.1rem;font-weight:800;color:#1D4ED8;margin-top:2px;">
+              TERMO DE PRODUÇÃO • PEDIDO #${escapeHtml(termo.numeroPedido)}
+            </div>
+          </div>
+          <div style="text-align:right;font-size:0.85rem;color:#334155;font-weight:700;">
+            <div>Emissão: ${formatDateBR(termo.data || getLocalDateStr())} ${escapeHtml(termo.hora || getLocalTimeStr())}</div>
+            <div>Vendedor: ${escapeHtml(termo.vendedorNome || 'Vendedor')}</div>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:14px;padding:10px;border:1px solid #CBD5E1;border-radius:10px;background:#F8FAFC;">
+        <div>
+          <div style="font-size:0.72rem;font-weight:800;color:#64748B;text-transform:uppercase;">Cliente</div>
+          <div style="font-size:1.05rem;font-weight:800;color:#0F172A;">${escapeHtml(termo.cliente)}</div>
+        </div>
+        <div>
+          <div style="font-size:0.72rem;font-weight:800;color:#64748B;text-transform:uppercase;">Nº Pedido</div>
+          <div style="font-size:1.05rem;font-weight:800;color:#1D4ED8;">#${escapeHtml(termo.numeroPedido)}</div>
+        </div>
+        <div>
+          <div style="font-size:0.72rem;font-weight:800;color:#64748B;text-transform:uppercase;">Prazo de Entrega</div>
+          <div style="font-size:1.05rem;font-weight:800;color:#0F172A;">${formatDateBR(termo.prazo)}</div>
+        </div>
+        ${termo.telefone ? `
+          <div>
+            <div style="font-size:0.72rem;font-weight:800;color:#64748B;text-transform:uppercase;">Telefone</div>
+            <div style="font-size:0.95rem;font-weight:700;color:#0F172A;">${escapeHtml(termo.telefone)}</div>
+          </div>
+        ` : ''}
+      </div>
+
+      <table class="table-print" style="width:100%;border-collapse:collapse;font-size:0.9rem;margin-bottom:14px;">
+        <thead>
+          <tr style="background:#F1F5F9;">
+            <th style="border:1px solid #94A3B8;padding:8px;text-align:left;">#</th>
+            <th style="border:1px solid #94A3B8;padding:8px;text-align:left;">Produto</th>
+            <th style="border:1px solid #94A3B8;padding:8px;text-align:left;">Setor</th>
+            <th style="border:1px solid #94A3B8;padding:8px;text-align:right;">Qtd</th>
+            <th style="border:1px solid #94A3B8;padding:8px;text-align:left;">Serviço / Observação</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${(termo.itens || []).map((it, i) => `
+            <tr>
+              <td style="border:1px solid #CBD5E1;padding:8px;font-weight:700;">${i + 1}</td>
+              <td style="border:1px solid #CBD5E1;padding:8px;font-weight:800;">
+                ${escapeHtml(it.nomeProduto)}
+                ${it.marceneirosNomes?.length ? `<div style="font-size:0.78rem;font-weight:700;color:#475569;">Marceneiro(s): ${escapeHtml(it.marceneirosNomes.join(', '))}</div>` : ''}
+              </td>
+              <td style="border:1px solid #CBD5E1;padding:8px;">${escapeHtml(SECTOR_SHORT[it.setor] || it.setor)}</td>
+              <td style="border:1px solid #CBD5E1;padding:8px;text-align:right;font-weight:800;">${formatNumber(it.quantidade)} ${escapeHtml(it.unidade || 'UN')}</td>
+              <td style="border:1px solid #CBD5E1;padding:8px;">
+                ${it.servico && it.servico !== 'Sem serviço' ? `<strong>${escapeHtml(it.servico)}</strong>` : '<span style="color:#64748B;">—</span>'}
+                ${it.observacao ? `<div style="font-size:0.82rem;color:#334155;">${escapeHtml(it.observacao)}</div>` : ''}
+              </td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+
+      ${termo.observacoes ? `
+        <div style="border:1px solid #CBD5E1;border-radius:8px;padding:10px;margin-bottom:16px;">
+          <div style="font-size:0.75rem;font-weight:800;color:#475569;text-transform:uppercase;">Observações Gerais</div>
+          <div style="font-weight:600;margin-top:4px;">${escapeHtml(termo.observacoes)}</div>
+        </div>
+      ` : ''}
+
+      <div class="print-signatures" style="margin-top:44px;display:flex;justify-content:space-between;gap:18px;">
+        <div class="print-signature-box" style="flex:1;text-align:center;">
+          <div style="border-top:1px solid #111;padding-top:6px;font-size:0.82rem;font-weight:700;">Vendedor(a)</div>
+        </div>
+        <div class="print-signature-box" style="flex:1;text-align:center;">
+          <div style="border-top:1px solid #111;padding-top:6px;font-size:0.82rem;font-weight:700;">Produção</div>
+        </div>
+        <div class="print-signature-box" style="flex:1;text-align:center;">
+          <div style="border-top:1px solid #111;padding-top:6px;font-size:0.82rem;font-weight:700;">Conferência / Retirada</div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+  document.body.classList.add('printing-term-active');
+
+  const cleanup = () => {
+    overlay.remove();
+    document.body.classList.remove('printing-term-active');
+    if (onClose) onClose();
+  };
+
+  overlay.querySelector('#pt-close')?.addEventListener('click', cleanup);
+  overlay.querySelector('#pt-do-print')?.addEventListener('click', () => window.print());
+}
+
+export function renderSalesView({ db, user, params = {}, onMutate }) {
+  let activeTab = params.tab || 'estoque'; // 'estoque' | 'pedidos' | 'termos' | 'novo-termo'
+  let stockFilter = 'ALL';
+  let stockSearch = '';
+  let orderFilter = 'ALL';
+  let orderSearch = '';
+  let termSearch = '';
+  let editingTerm = null;
+  let draftPreloadItem = params.preloadItem || null;
+
+  const canManage = canManageTerms(user);
+  const canUndoExit = canUndoStockExit(user);
+  const prodMap = new Map((db.produtos || []).map((p) => [p.id, p]));
+  const userMap = new Map((db.usuarios || []).map((u) => [u.id, u]));
+  const marceneiros = getMarceneirosList(db);
+
+  function createEmptyItem(preload = null) {
+    if (preload) {
+      return {
+        id: generateId('it'),
+        produtoId: preload.produtoId || null,
+        nomeProduto: preload.nomeProduto || '',
+        setor: preload.setor || SECTORS.MARCENARIA,
+        quantidade: preload.quantidade || 1,
+        unidade: preload.unidade || 'UN',
+        servico: '',
+        observacao: '',
+        marceneiroIds: []
+      };
+    }
+    return {
+      id: generateId('it'),
+      produtoId: null,
+      nomeProduto: '',
+      setor: SECTORS.MARCENARIA,
+      quantidade: 1,
+      unidade: 'UN',
+      servico: '',
+      observacao: '',
+      marceneiroIds: []
+    };
+  }
+
+  return {
+    html: `
+      <div class="main-content">
+        <div class="page-header no-print">
+          <div>
+            <h1 class="page-title">💼 PAINEL DO VENDEDOR</h1>
+            <div class="page-date">Estoque disponível, baixa de vendas, pedidos até PRONTO e termos de produção</div>
+          </div>
+          ${canManage ? `
+            <button type="button" class="btn btn-primary btn-sm" id="sales-new-term-top">+ NOVO TERMO</button>
+          ` : ''}
+        </div>
+
+        <div class="chip-row no-print" id="sales-tabs">
+          <button type="button" class="chip ${activeTab === 'estoque' ? 'active' : ''}" data-tab="estoque">📦 Estoque &amp; Vendas</button>
+          <button type="button" class="chip ${activeTab === 'pedidos' ? 'active' : ''}" data-tab="pedidos">📋 Status dos Pedidos</button>
+          <button type="button" class="chip ${activeTab === 'termos' ? 'active' : ''}" data-tab="termos">📝 Termos de Produção</button>
+          ${canManage ? `
+            <button type="button" class="chip ${activeTab === 'novo-termo' ? 'active' : ''}" data-tab="novo-termo">➕ Novo Termo</button>
+          ` : ''}
+        </div>
+
+        <div id="sales-body"></div>
+      </div>
+    `,
+    mount: () => {
+      const bodyEl = document.getElementById('sales-body');
+
+      function setTab(nextTab) {
+        activeTab = nextTab;
+        document.querySelectorAll('#sales-tabs .chip').forEach((c) => {
+          c.classList.toggle('active', c.dataset.tab === nextTab);
+        });
+        renderBody();
+      }
+
+      document.querySelectorAll('#sales-tabs .chip').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (btn.dataset.tab === 'novo-termo') {
+            editingTerm = null;
+          }
+          setTab(btn.dataset.tab);
+        });
+      });
+
+      document.getElementById('sales-new-term-top')?.addEventListener('click', () => {
+        editingTerm = null;
+        draftPreloadItem = null;
+        setTab('novo-termo');
+      });
+
+      function openSellModal(balanceItem) {
+        const prod = balanceItem.produto;
+        const maxQty = Math.max(0, Number(balanceItem.saldo) || 0);
+        if (maxQty <= 0) {
+          showToast('Produto sem saldo disponível em estoque.', 'warning');
+          return;
+        }
+        openModal({
+          title: `💰 Marcar Vendido: ${prod.nome}`,
+          bodyHtml: `
+            <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:14px;">
+              <div class="row-between">
+                <span class="fw-800">${escapeHtml(prod.nome)}</span>
+                <span class="status-pill status-green">Disponível: ${formatNumber(maxQty)} ${escapeHtml(prod.unidade || 'UN')}</span>
+              </div>
+              <div class="text-muted" style="font-size:0.82rem;font-weight:700;margin-top:4px;">
+                Ao confirmar, a quantidade será baixada automaticamente do estoque e enviada para o histórico.
+              </div>
+            </div>
+            <form id="sell-stock-form">
+              <div class="field">
+                <label for="sell-qty">Quantidade Vendida (${escapeHtml(prod.unidade || 'UN')})</label>
+                <input id="sell-qty" type="number" min="0.01" max="${maxQty}" step="any" inputmode="decimal" class="input input-qty" required placeholder="Ex: 5" autofocus />
+                <div class="qty-presets" style="justify-content:flex-start;margin-top:6px;">
+                  ${[1, 2, 5, 10].filter((n) => n <= maxQty).map((n) => `<button type="button" class="chip sell-preset" data-q="${n}">${n}</button>`).join('')}
+                  <button type="button" class="chip sell-preset" data-q="${maxQty}">Tudo (${formatNumber(maxQty)})</button>
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="sell-cliente">Cliente / Destino (opcional)</label>
+                  <input id="sell-cliente" type="text" class="input" placeholder="Ex: MARIA" />
+                </div>
+                <div class="field">
+                  <label for="sell-pedido">Nº Pedido (opcional)</label>
+                  <input id="sell-pedido" type="text" class="input" placeholder="Ex: 116655" />
+                </div>
+              </div>
+              <div class="field">
+                <label for="sell-obs">Observação (opcional)</label>
+                <input id="sell-obs" type="text" class="input" placeholder="Ex: Balcão / Retirada imediata" />
+              </div>
+              <button type="submit" class="btn btn-success btn-block btn-lg">💰 CONFIRMAR VENDA E DAR BAIXA</button>
+            </form>
+          `,
+          onMount: () => {
+            const qtyInp = document.getElementById('sell-qty');
+            qtyInp?.focus();
+            document.querySelectorAll('.sell-preset').forEach((b) => {
+              b.addEventListener('click', () => {
+                if (qtyInp) qtyInp.value = b.dataset.q;
+              });
+            });
+            document.getElementById('sell-stock-form')?.addEventListener('submit', async (e) => {
+              e.preventDefault();
+              const qty = Number(qtyInp.value);
+              if (!Number.isFinite(qty) || qty <= 0) {
+                showToast('Informe uma quantidade válida.', 'warning');
+                return;
+              }
+              if (qty > maxQty) {
+                showToast(`Saldo insuficiente. Disponível: ${formatNumber(maxQty)} ${prod.unidade || 'UN'}.`, 'warning');
+                return;
+              }
+              const cli = document.getElementById('sell-cliente').value.trim();
+              const ped = document.getElementById('sell-pedido').value.trim();
+              const obs = document.getElementById('sell-obs').value.trim();
+
+              const res = await onMutate('REGISTER_STOCK_EXIT', {
+                produtoId: prod.id,
+                quantidade: qty,
+                destino: cli ? `VENDA — ${cli}` : 'VENDA BALCÃO',
+                numeroPedido: ped || null,
+                motivo: obs || 'Marcado como vendido pelo vendedor',
+                origem: 'venda',
+                validarSaldo: true
+              });
+
+              if (res.ok) {
+                closeModal();
+                showToast(`✅ Vendido! ${formatNumber(qty)} ${prod.unidade || 'UN'} baixado(s) do estoque.`);
+              } else {
+                showToast(res.error || 'Erro ao dar baixa na venda', 'error');
+              }
+            });
+          }
+        });
+      }
+
+      function renderEstoqueTab() {
+        const balances = computeStockBalances(db).filter((b) => b.produto.ativo !== false || b.saldo !== 0);
+        const totalDisp = balances.filter((b) => b.saldo > 0).length;
+        const totalSem = balances.filter((b) => b.saldo <= 0).length;
+        const totalBaixo = balances.filter((b) => b.abaixoMinimo && b.saldo > 0).length;
+        const totalUn = balances.reduce((acc, b) => acc + Math.max(0, b.saldo), 0);
+
+        bodyEl.innerHTML = `
+          <div class="kpi-grid" style="margin-bottom:14px;">
+            <div class="kpi-card kpi-blue">
+              <span class="kpi-label">Produtos Ativos</span>
+              <span class="kpi-value">${balances.length}</span>
+            </div>
+            <div class="kpi-card kpi-green">
+              <span class="kpi-label">Disponíveis</span>
+              <span class="kpi-value">${totalDisp}</span>
+            </div>
+            <div class="kpi-card ${totalSem + totalBaixo > 0 ? 'kpi-orange' : 'kpi-green'}">
+              <span class="kpi-label">Baixo / Zerado</span>
+              <span class="kpi-value">${totalBaixo + totalSem}</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Saldo Total (un)</span>
+              <span class="kpi-value">${formatNumber(totalUn)}</span>
+            </div>
+          </div>
+
+          <div class="card" style="margin-bottom:12px;">
+            <input id="sl-stk-search" type="search" class="input" placeholder="🔎 Buscar produto por nome ou código..." value="${escapeHtml(stockSearch)}" autocomplete="off" />
+          </div>
+
+          <div class="chip-row" id="sl-stk-chips">
+            <button type="button" class="chip ${stockFilter === 'ALL' ? 'active' : ''}" data-f="ALL">Todos</button>
+            <button type="button" class="chip ${stockFilter === 'DISPONIVEL' ? 'active' : ''}" data-f="DISPONIVEL">🟢 Disponíveis</button>
+            <button type="button" class="chip ${stockFilter === 'ZERO_LOW' ? 'active' : ''}" data-f="ZERO_LOW">⚠️ Baixo / Zerado</button>
+            <button type="button" class="chip ${stockFilter === SECTORS.PRE_MOLDADOS ? 'active' : ''}" data-f="${SECTORS.PRE_MOLDADOS}">🧱 Pré-Moldados</button>
+            <button type="button" class="chip ${stockFilter === SECTORS.MARCENARIA ? 'active' : ''}" data-f="${SECTORS.MARCENARIA}">🪵 Marcenaria</button>
+          </div>
+
+          <div id="sl-stk-grid" class="grid-cards grid-cards-3" style="margin-bottom:22px;"></div>
+
+          <div class="section-title">📜 Histórico de Vendas / Baixas</div>
+          <div id="sl-sales-hist" class="stack"></div>
+        `;
+
+        const gridEl = document.getElementById('sl-stk-grid');
+        const histEl = document.getElementById('sl-sales-hist');
+
+        function drawGrid() {
+          const q = normalizeText(stockSearch);
+          const filtered = balances.filter((b) => {
+            if (stockFilter === 'DISPONIVEL' && b.saldo <= 0) return false;
+            if (stockFilter === 'ZERO_LOW' && !(b.saldo <= 0 || b.abaixoMinimo)) return false;
+            if ((stockFilter === SECTORS.PRE_MOLDADOS || stockFilter === SECTORS.MARCENARIA) && b.produto.setor !== stockFilter) return false;
+            if (q && !normalizeText(`${b.produto.nome} ${b.produto.codigo || ''} ${b.produto.descricao || ''}`).includes(q)) return false;
+            return true;
+          });
+
+          if (filtered.length === 0) {
+            gridEl.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">Nenhum produto encontrado.</div>`;
+            return;
+          }
+
+          gridEl.innerHTML = filtered.map((b) => {
+            const p = b.produto;
+            const statusPill = b.saldo <= 0
+              ? renderStatusPill('red', '🔴 SEM ESTOQUE')
+              : b.abaixoMinimo
+                ? renderStatusPill('orange', `🟠 BAIXO (Mín: ${formatNumber(b.estoqueMinimo)})`)
+                : renderStatusPill('green', '🟢 DISPONÍVEL');
+
+            return `
+              <div class="board-card" style="${b.saldo <= 0 ? 'border-color:#FCA5A5;' : ''}">
+                <div style="display:flex;gap:12px;align-items:center;">
+                  <img src="${p.foto || ''}" alt="" style="width:74px;height:74px;object-fit:contain;border-radius:10px;border:1px solid var(--border);background:var(--surface-alt);flex-shrink:0;" />
+                  <div style="flex:1;min-width:0;">
+                    <div class="fw-800" style="font-size:1rem;">${escapeHtml(p.nome)}</div>
+                    <div class="text-muted" style="font-size:0.78rem;font-weight:700;">
+                      ${escapeHtml(SECTOR_SHORT[p.setor] || p.setor)}${p.codigo ? ` • ${escapeHtml(p.codigo)}` : ''} • ${escapeHtml(p.unidade || 'UN')}
+                    </div>
+                    <div style="margin-top:4px;">${statusPill}</div>
+                  </div>
+                </div>
+
+                <div style="background:var(--surface-alt);border-radius:10px;padding:10px;display:flex;justify-content:space-between;align-items:center;">
+                  <span class="text-muted" style="font-size:0.82rem;font-weight:700;">SALDO DISPONÍVEL</span>
+                  <span style="font-size:1.45rem;font-weight:800;color:${b.saldo <= 0 ? 'var(--red)' : 'var(--blue)'};">
+                    ${formatNumber(b.saldo)} <span style="font-size:0.85rem;">${escapeHtml(p.unidade || 'UN')}</span>
+                  </span>
+                </div>
+
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  ${b.saldo > 0 ? `
+                    <button type="button" class="btn btn-success btn-sm btn-sell-item" data-id="${p.id}" style="flex:1;">
+                      💰 Marcar Vendido
+                    </button>
+                  ` : ''}
+                  ${canManage ? `
+                    <button type="button" class="btn btn-outline btn-sm btn-add-to-term" data-id="${p.id}" style="flex:1;">
+                      📝 Termo de Prod.
+                    </button>
+                  ` : ''}
+                </div>
+              </div>
+            `;
+          }).join('');
+
+          gridEl.querySelectorAll('.btn-sell-item').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const found = balances.find((x) => x.produto.id === btn.dataset.id);
+              if (found) openSellModal(found);
+            });
+          });
+
+          gridEl.querySelectorAll('.btn-add-to-term').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const prod = prodMap.get(btn.dataset.id);
+              if (!prod) return;
+              editingTerm = null;
+              draftPreloadItem = {
+                produtoId: prod.id,
+                nomeProduto: prod.nome,
+                setor: prod.setor,
+                unidade: prod.unidade || 'UN',
+                quantidade: 1
+              };
+              setTab('novo-termo');
+            });
+          });
+        }
+
+        function drawHistory() {
+          const exits = (db.saidas || []).slice(0, 30);
+          if (exits.length === 0) {
+            histEl.innerHTML = `<div class="empty-state">Nenhuma venda / baixa registrada ainda.</div>`;
+            return;
+          }
+          histEl.innerHTML = exits.map((s) => {
+            const p = prodMap.get(s.produtoId);
+            const u = s.usuarioNome || userMap.get(s.usuarioId)?.nome || 'Usuário';
+            return `
+              <div class="card row-between" style="padding:12px 14px;flex-wrap:wrap;gap:10px;">
+                <div>
+                  <div class="fw-800">
+                    ${s.origem === 'venda' ? '💰 ' : '🚚 '}
+                    ${escapeHtml(p?.nome || 'Produto')} —
+                    <span style="color:var(--amber);">-${formatNumber(s.quantidade)} ${escapeHtml(p?.unidade || 'UN')}</span>
+                  </div>
+                  <div class="text-muted" style="font-size:0.82rem;font-weight:700;">
+                    📅 ${formatDateBR(s.data)} ${escapeHtml(s.hora || '')} • ${escapeHtml(s.destino || '')}
+                    ${s.numeroPedido ? ` • Pedido #${escapeHtml(s.numeroPedido)}` : ''} • Por: ${escapeHtml(u)}
+                  </div>
+                  ${s.motivo ? `<div style="font-size:0.8rem;color:var(--text-muted);">${escapeHtml(s.motivo)}</div>` : ''}
+                </div>
+                ${canUndoExit ? `
+                  <button type="button" class="btn btn-outline btn-sm btn-undo-sale-exit" data-id="${s.id}" style="color:var(--red);border-color:#FCA5A5;">
+                    ↩️ Estornar
+                  </button>
+                ` : ''}
+              </div>
+            `;
+          }).join('');
+
+          histEl.querySelectorAll('.btn-undo-sale-exit').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              confirmDangerousAction({
+                title: 'Estornar Baixa de Venda',
+                message: 'Deseja estornar esta baixa e devolver a quantidade ao estoque disponível?',
+                confirmLabel: 'Sim, Estornar',
+                onConfirm: async () => {
+                  const res = await onMutate('DELETE_STOCK_EXIT', { saidaId: btn.dataset.id });
+                  if (res.ok) showToast('↩️ Baixa estornada e devolvida ao estoque!');
+                  else showToast(res.error || 'Erro ao estornar', 'error');
+                }
+              });
+            });
+          });
+        }
+
+        document.getElementById('sl-stk-search')?.addEventListener('input', (e) => {
+          stockSearch = e.target.value;
+          drawGrid();
+        });
+
+        document.querySelectorAll('#sl-stk-chips .chip').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            document.querySelectorAll('#sl-stk-chips .chip').forEach((c) => c.classList.remove('active'));
+            btn.classList.add('active');
+            stockFilter = btn.dataset.f;
+            drawGrid();
+          });
+        });
+
+        drawGrid();
+        drawHistory();
+      }
+
+      function renderPedidosTab() {
+        const allOrders = computeSalesOrders(db);
+        const aguardando = allOrders.filter((o) => o.orderStatus === 'AGUARDANDO').length;
+        const produzindo = allOrders.filter((o) => o.orderStatus === 'PRODUZINDO').length;
+        const prontos = allOrders.filter((o) => o.orderStatus === 'PRONTO').length;
+        const atrasados = allOrders.filter((o) => o.atrasado).length;
+
+        bodyEl.innerHTML = `
+          <div class="kpi-grid" style="margin-bottom:14px;">
+            <div class="kpi-card">
+              <span class="kpi-label">Aguardando</span>
+              <span class="kpi-value">${aguardando}</span>
+            </div>
+            <div class="kpi-card kpi-orange">
+              <span class="kpi-label">Produzindo</span>
+              <span class="kpi-value">${produzindo}</span>
+            </div>
+            <div class="kpi-card kpi-blue">
+              <span class="kpi-label">Prontos</span>
+              <span class="kpi-value">${prontos}</span>
+            </div>
+            <div class="kpi-card ${atrasados > 0 ? 'kpi-red' : 'kpi-green'}">
+              <span class="kpi-label">Atrasados</span>
+              <span class="kpi-value">${atrasados}</span>
+            </div>
+          </div>
+
+          <div class="card" style="margin-bottom:12px;">
+            <input id="sl-ord-search" type="search" class="input" placeholder="🔎 Buscar por nº do pedido, cliente ou produto..." value="${escapeHtml(orderSearch)}" autocomplete="off" />
+          </div>
+
+          <div class="chip-row" id="sl-ord-chips">
+            <button type="button" class="chip ${orderFilter === 'ALL' ? 'active' : ''}" data-st="ALL">Todos (${allOrders.length})</button>
+            <button type="button" class="chip ${orderFilter === 'AGUARDANDO' ? 'active' : ''}" data-st="AGUARDANDO">🟡 Aguardando</button>
+            <button type="button" class="chip ${orderFilter === 'PRODUZINDO' ? 'active' : ''}" data-st="PRODUZINDO">🟠 Produzindo</button>
+            <button type="button" class="chip ${orderFilter === 'PRONTO' ? 'active' : ''}" data-st="PRONTO">🔵 Prontos</button>
+            <button type="button" class="chip ${orderFilter === 'ATRASADO' ? 'active' : ''}" data-st="ATRASADO">🔴 Atrasados</button>
+          </div>
+
+          <div id="sl-ord-list" class="grid-cards"></div>
+        `;
+
+        const listEl = document.getElementById('sl-ord-list');
+
+        function drawOrders() {
+          const q = normalizeText(orderSearch);
+          const filtered = allOrders.filter((o) => {
+            if (orderFilter === 'ATRASADO' && !o.atrasado) return false;
+            if (orderFilter !== 'ALL' && orderFilter !== 'ATRASADO' && o.orderStatus !== orderFilter) return false;
+            if (q) {
+              const itemsText = o.itensProgresso.map((it) => `${it.nomeProduto} ${it.servico || ''}`).join(' ');
+              const prodsText = o.prodRecs.map((r) => prodMap.get(r.produtoId)?.nome || r.produtoTemp?.nome || '').join(' ');
+              const hay = `${o.numeroPedido} ${o.cliente} ${itemsText} ${prodsText} ${o.marceneiros.join(' ')}`;
+              if (!normalizeText(hay).includes(q)) return false;
+            }
+            return true;
+          });
+
+          if (filtered.length === 0) {
+            listEl.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">Nenhum pedido encontrado com esses filtros.</div>`;
+            return;
+          }
+
+          listEl.innerHTML = filtered.map((o) => {
+            const tone = o.orderStatus === 'PRONTO' ? 'blue' : o.orderStatus === 'PRODUZINDO' ? 'orange' : 'amber';
+            const badge = o.orderStatus === 'PRONTO'
+              ? '🔵 PRONTO'
+              : o.orderStatus === 'PRODUZINDO'
+                ? '🟠 PRODUZINDO'
+                : '🟡 AGUARDANDO';
+
+            return `
+              <div class="board-card" style="${o.atrasado ? 'border-color:#FCA5A5;' : ''}">
+                <div class="row-between" style="align-items:flex-start;gap:8px;">
+                  <div>
+                    <div class="fw-800" style="font-size:1.18rem;color:var(--blue);">
+                      Pedido #${escapeHtml(o.numeroPedido)}${o.cliente ? ` — ${escapeHtml(o.cliente)}` : ''}
+                    </div>
+                    <div class="text-muted" style="font-size:0.8rem;font-weight:700;margin-top:2px;">
+                      ${o.setores.map((s) => SECTOR_SHORT[s] || s).join(' • ')}
+                      ${o.prazo ? ` • Prazo: <strong>${formatDateBR(o.prazo)}</strong>` : ''}
+                    </div>
+                  </div>
+                  <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
+                    ${renderStatusPill(tone, badge)}
+                    ${o.atrasado ? renderStatusPill('red', '🔴 ATRASADO') : ''}
+                  </div>
+                </div>
+
+                ${o.marceneiros.length > 0 ? `
+                  <div style="font-size:0.82rem;font-weight:700;color:var(--text);">
+                    🪚 Marceneiro(s): <strong>${escapeHtml(o.marceneiros.join(', '))}</strong>
+                  </div>
+                ` : ''}
+
+                ${o.itensProgresso.length > 0 ? `
+                  <div class="stack" style="gap:6px;">
+                    ${o.itensProgresso.map((it) => `
+                      <div style="padding:8px 10px;background:var(--surface-alt);border-radius:8px;font-size:0.85rem;font-weight:700;">
+                        <div class="row-between">
+                          <span>${escapeHtml(it.nomeProduto)}</span>
+                          <span style="white-space:nowrap;">
+                            ${formatNumber(it.qtdPronta)} / ${formatNumber(it.quantidade)} ${escapeHtml(it.unidade || 'UN')}
+                            ${it.itemStatus === 'PRONTO' ? '🔵' : it.itemStatus === 'PRODUZINDO' ? '🟠' : '🟡'}
+                          </span>
+                        </div>
+                        ${it.servico && it.servico !== 'Sem serviço' ? `<div class="text-muted" style="font-size:0.78rem;margin-top:2px;">🔧 Serviço: ${escapeHtml(it.servico)}</div>` : ''}
+                        ${it.observacao ? `<div class="text-muted" style="font-size:0.78rem;">📝 ${escapeHtml(it.observacao)}</div>` : ''}
+                        ${it.marceneirosNomes?.length ? `<div class="text-muted" style="font-size:0.78rem;">🪚 ${escapeHtml(it.marceneirosNomes.join(', '))}</div>` : ''}
+                      </div>
+                    `).join('')}
+                  </div>
+                ` : `
+                  <div class="board-metrics">
+                    <div class="metric-item"><span class="metric-num">${formatNumber(o.totalProduzida)}</span><span class="metric-lbl">produzidas</span></div>
+                    <div class="metric-item"><span class="metric-num" style="color:${o.totalQuebrada > 0 ? 'var(--amber)' : 'inherit'};">${formatNumber(o.totalQuebrada)}</span><span class="metric-lbl">quebradas</span></div>
+                    <div class="metric-item"><span class="metric-num" style="color:var(--green);">${formatNumber(o.totalEntradas)}</span><span class="metric-lbl">prontas</span></div>
+                  </div>
+                `}
+
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+                  <button type="button" class="btn btn-outline btn-sm btn-copy-ord-wa" data-num="${escapeHtml(o.numeroPedido)}" style="flex:1;">
+                    📲 Copiar p/ WhatsApp
+                  </button>
+                  ${o.termo ? `
+                    <button type="button" class="btn btn-primary btn-sm btn-print-ord-term" data-num="${escapeHtml(o.numeroPedido)}" style="flex:1;">
+                      🖨️ Ver / Imprimir Termo
+                    </button>
+                  ` : ''}
+                </div>
+              </div>
+            `;
+          }).join('');
+
+          listEl.querySelectorAll('.btn-copy-ord-wa').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+              const ord = allOrders.find((o) => o.numeroPedido === btn.dataset.num);
+              if (!ord) return;
+              const ok = await copyTextToClipboard(buildOrderWhatsappText(ord));
+              showToast(ok ? '📲 Status copiado! Cole no WhatsApp.' : 'Não foi possível copiar.', ok ? 'success' : 'warning');
+            });
+          });
+
+          listEl.querySelectorAll('.btn-print-ord-term').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const ord = allOrders.find((o) => o.numeroPedido === btn.dataset.num);
+              if (ord?.termo) openPrintTermView(ord.termo);
+            });
+          });
+        }
+
+        document.getElementById('sl-ord-search')?.addEventListener('input', (e) => {
+          orderSearch = e.target.value;
+          drawOrders();
+        });
+
+        document.querySelectorAll('#sl-ord-chips .chip').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            document.querySelectorAll('#sl-ord-chips .chip').forEach((c) => c.classList.remove('active'));
+            btn.classList.add('active');
+            orderFilter = btn.dataset.st;
+            drawOrders();
+          });
+        });
+
+        drawOrders();
+      }
+
+      function renderTermosListTab() {
+        const allTerms = (db.termosProducao || []).slice();
+        bodyEl.innerHTML = `
+          <div class="card" style="margin-bottom:12px;">
+            <input id="sl-trm-search" type="search" class="input" placeholder="🔎 Buscar termo por cliente, pedido ou produto..." value="${escapeHtml(termSearch)}" autocomplete="off" />
+          </div>
+          <div id="sl-trm-list" class="grid-cards"></div>
+        `;
+
+        const listEl = document.getElementById('sl-trm-list');
+
+        function drawTerms() {
+          const q = normalizeText(termSearch);
+          const filtered = allTerms.filter((t) => {
+            if (!q) return true;
+            const itensTxt = (t.itens || []).map((i) => `${i.nomeProduto} ${i.servico || ''}`).join(' ');
+            return normalizeText(`${t.numeroPedido} ${t.cliente} ${itensTxt}`).includes(q);
+          });
+
+          if (filtered.length === 0) {
+            listEl.innerHTML = `
+              <div class="empty-state" style="grid-column:1/-1;">
+                Nenhum termo de produção cadastrado ainda.
+                ${canManage ? '<br/>Toque em <strong>+ NOVO TERMO</strong> para criar o primeiro.' : ''}
+              </div>
+            `;
+            return;
+          }
+
+          listEl.innerHTML = filtered.map((t) => {
+            const canceled = t.status === 'CANCELADO';
+            return `
+              <div class="board-card" style="${canceled ? 'opacity:0.65;' : ''}">
+                <div class="row-between" style="align-items:flex-start;">
+                  <div>
+                    <div class="fw-800" style="font-size:1.1rem;color:var(--blue);">
+                      Pedido #${escapeHtml(t.numeroPedido)} — ${escapeHtml(t.cliente)}
+                    </div>
+                    <div class="text-muted" style="font-size:0.8rem;font-weight:700;">
+                      Prazo: <strong>${formatDateBR(t.prazo)}</strong> • Por: ${escapeHtml(t.vendedorNome || 'Vendedor')}
+                    </div>
+                  </div>
+                  ${canceled ? renderStatusPill('red', 'CANCELADO') : renderStatusPill('blue', 'ABERTO')}
+                </div>
+
+                <div class="stack" style="gap:5px;">
+                  ${(t.itens || []).map((it) => `
+                    <div style="padding:6px 8px;background:var(--surface-alt);border-radius:8px;font-size:0.84rem;font-weight:700;">
+                      <div class="row-between">
+                        <span>${escapeHtml(it.nomeProduto)} (${escapeHtml(SECTOR_SHORT[it.setor] || it.setor)})</span>
+                        <span>${formatNumber(it.quantidade)} ${escapeHtml(it.unidade || 'UN')}</span>
+                      </div>
+                      ${it.servico && it.servico !== 'Sem serviço' ? `<div class="text-muted" style="font-size:0.78rem;">🔧 ${escapeHtml(it.servico)}</div>` : ''}
+                      ${it.marceneirosNomes?.length ? `<div class="text-muted" style="font-size:0.78rem;">🪚 ${escapeHtml(it.marceneirosNomes.join(', '))}</div>` : ''}
+                    </div>
+                  `).join('')}
+                </div>
+
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+                  <button type="button" class="btn btn-primary btn-sm btn-print-trm" data-id="${t.id}" style="flex:1;">
+                    🖨️ Imprimir / PDF
+                  </button>
+                  ${canManage && !canceled ? `
+                    <button type="button" class="btn btn-outline btn-sm btn-edit-trm" data-id="${t.id}">✏️ Editar</button>
+                    <button type="button" class="btn btn-outline btn-sm btn-cancel-trm" data-id="${t.id}" style="color:var(--red);border-color:#FCA5A5;">Cancelar</button>
+                  ` : ''}
+                </div>
+              </div>
+            `;
+          }).join('');
+
+          listEl.querySelectorAll('.btn-print-trm').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const found = allTerms.find((t) => t.id === btn.dataset.id);
+              if (found) openPrintTermView(found);
+            });
+          });
+
+          listEl.querySelectorAll('.btn-edit-trm').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const found = allTerms.find((t) => t.id === btn.dataset.id);
+              if (found) {
+                editingTerm = found;
+                draftPreloadItem = null;
+                setTab('novo-termo');
+              }
+            });
+          });
+
+          listEl.querySelectorAll('.btn-cancel-trm').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              confirmDangerousAction({
+                title: 'Cancelar Termo de Produção',
+                message: 'Deseja cancelar este termo? Ele continuará visível no histórico de auditoria.',
+                confirmLabel: 'Sim, Cancelar',
+                onConfirm: async () => {
+                  const res = await onMutate('CANCEL_PRODUCTION_TERM', { termoId: btn.dataset.id });
+                  if (res.ok) showToast('Termo cancelado.');
+                  else showToast(res.error || 'Erro ao cancelar', 'error');
+                }
+              });
+            });
+          });
+        }
+
+        document.getElementById('sl-trm-search')?.addEventListener('input', (e) => {
+          termSearch = e.target.value;
+          drawTerms();
+        });
+
+        drawTerms();
+      }
+
+      function renderTermFormTab() {
+        const activeProducts = (db.produtos || []).filter((p) => p.ativo !== false);
+        let formCliente = editingTerm?.cliente || '';
+        let formPedido = editingTerm?.numeroPedido || '';
+        let formPrazo = editingTerm?.prazo || getLocalDateStr();
+        let formTelefone = editingTerm?.telefone || '';
+        let formObs = editingTerm?.observacoes || '';
+        let draftItems = editingTerm
+          ? (editingTerm.itens || []).map((it) => ({ ...it, marceneiroIds: [...(it.marceneiroIds || [])] }))
+          : [createEmptyItem(draftPreloadItem)];
+        draftPreloadItem = null;
+
+        function drawForm() {
+          bodyEl.innerHTML = `
+            <form id="term-form" class="card" style="max-width:760px;margin:0 auto;">
+              <h2 style="margin:0 0 12px;font-size:1.18rem;font-weight:800;">
+                ${editingTerm ? `✏️ Editar Termo — Pedido #${escapeHtml(editingTerm.numeroPedido)}` : '📝 Novo Termo de Produção'}
+              </h2>
+
+              <div class="grid-2">
+                <div class="field">
+                  <label for="trm-cliente">Nome do Cliente *</label>
+                  <input id="trm-cliente" type="text" class="input" required value="${escapeHtml(formCliente)}" placeholder="Ex: MARIA" />
+                </div>
+                <div class="field">
+                  <label for="trm-pedido">Nº do Pedido *</label>
+                  <input id="trm-pedido" type="text" class="input" required value="${escapeHtml(formPedido)}" placeholder="Ex: 116655" />
+                </div>
+              </div>
+
+              <div class="grid-2">
+                <div class="field">
+                  <label for="trm-prazo">Prazo de Entrega *</label>
+                  <input id="trm-prazo" type="date" class="input" required value="${escapeHtml(formPrazo)}" />
+                </div>
+                <div class="field">
+                  <label for="trm-tel">Telefone (opcional)</label>
+                  <input id="trm-tel" type="text" class="input" value="${escapeHtml(formTelefone)}" placeholder="Ex: (31) 99999-9999" />
+                </div>
+              </div>
+
+              <div class="section-title" style="margin-top:8px;">Produtos / Serviços do Termo (${draftItems.length})</div>
+              <div id="trm-items-wrap" class="stack" style="margin-bottom:12px;">
+                ${draftItems.map((it, idx) => `
+                  <div class="card" style="background:var(--surface-alt);padding:12px;" data-item-idx="${idx}">
+                    <div class="row-between" style="margin-bottom:8px;">
+                      <span class="fw-800" style="font-size:0.9rem;">Item ${idx + 1}</span>
+                      ${draftItems.length > 1 ? `<button type="button" class="btn btn-outline btn-sm btn-rm-item" data-idx="${idx}" style="color:var(--red);border-color:#FCA5A5;">Remover</button>` : ''}
+                    </div>
+
+                    <div class="field" style="margin-bottom:8px;">
+                      <label>Buscar do Catálogo (opcional)</label>
+                      <select class="select trm-pick-cat" data-idx="${idx}">
+                        <option value="">— Escolher produto cadastrado ou digitar abaixo —</option>
+                        ${activeProducts.map((p) => `
+                          <option value="${p.id}" ${it.produtoId === p.id ? 'selected' : ''}>
+                            ${escapeHtml(p.nome)} (${escapeHtml(SECTOR_SHORT[p.setor])} • ${escapeHtml(p.unidade)})
+                          </option>
+                        `).join('')}
+                      </select>
+                    </div>
+
+                    <div class="field" style="margin-bottom:8px;">
+                      <label>Nome do Produto *</label>
+                      <input type="text" class="input trm-it-nome" data-idx="${idx}" required value="${escapeHtml(it.nomeProduto)}" placeholder="Ex: PORTA MODELO H 80X2,10" />
+                    </div>
+
+                    <div style="display:grid;grid-template-columns:1.2fr 0.8fr 0.8fr;gap:8px;">
+                      <div class="field" style="margin-bottom:8px;">
+                        <label>Setor</label>
+                        <select class="select trm-it-setor" data-idx="${idx}">
+                          <option value="${SECTORS.MARCENARIA}" ${it.setor === SECTORS.MARCENARIA ? 'selected' : ''}>🪵 Marcenaria</option>
+                          <option value="${SECTORS.PRE_MOLDADOS}" ${it.setor === SECTORS.PRE_MOLDADOS ? 'selected' : ''}>🧱 Pré-Moldados</option>
+                        </select>
+                      </div>
+                      <div class="field" style="margin-bottom:8px;">
+                        <label>Qtd *</label>
+                        <input type="number" min="0.01" step="any" class="input trm-it-qty" data-idx="${idx}" required value="${it.quantidade}" />
+                      </div>
+                      <div class="field" style="margin-bottom:8px;">
+                        <label>Unidade</label>
+                        <select class="select trm-it-un" data-idx="${idx}">
+                          ${UNITS.map((u) => `<option value="${u}" ${it.unidade === u ? 'selected' : ''}>${u}</option>`).join('')}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div class="field" style="margin-bottom:8px;">
+                      <label>Serviço (opcional)</label>
+                      <div class="chip-row" style="margin-bottom:6px;">
+                        ${TERM_SERVICES.map((srv) => `
+                          <button type="button" class="chip trm-srv-chip ${it.servico === srv ? 'active' : ''}" data-idx="${idx}" data-srv="${escapeHtml(srv)}" style="min-height:32px;padding:4px 10px;font-size:0.78rem;">
+                            ${escapeHtml(srv)}
+                          </button>
+                        `).join('')}
+                      </div>
+                      <input type="text" class="input trm-it-srv" data-idx="${idx}" value="${escapeHtml(it.servico)}" placeholder="Ex: Instalação + Verniz (se tiver)" />
+                    </div>
+
+                    ${it.setor === SECTORS.MARCENARIA && marceneiros.length > 0 ? `
+                      <div class="field" style="margin-bottom:8px;">
+                        <label>Marceneiro(s) responsável(is) — pode selecionar mais de um</label>
+                        <div class="chip-row" style="margin-bottom:0;">
+                          ${marceneiros.map((m) => {
+                            const selected = (it.marceneiroIds || []).includes(m.id);
+                            return `
+                              <button type="button" class="chip trm-marc-chip ${selected ? 'active' : ''}" data-idx="${idx}" data-mid="${m.id}" style="min-height:34px;padding:5px 10px;font-size:0.8rem;">
+                                ${selected ? '✓ ' : ''}🪚 ${escapeHtml(m.nome)}
+                              </button>
+                            `;
+                          }).join('')}
+                        </div>
+                      </div>
+                    ` : ''}
+
+                    <div class="field" style="margin-bottom:0;">
+                      <label>Medida / Observação do item (opcional)</label>
+                      <input type="text" class="input trm-it-obs" data-idx="${idx}" value="${escapeHtml(it.observacao)}" placeholder="Ex: Dobradiça esquerda, fechadura tetra" />
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+
+              <button type="button" class="btn btn-soft-blue btn-block" id="trm-add-item" style="margin-bottom:14px;">
+                + ADICIONAR OUTRO PRODUTO
+              </button>
+
+              <div class="field">
+                <label for="trm-obs">Observações Gerais (opcional)</label>
+                <textarea id="trm-obs" class="textarea" placeholder="Informações adicionais para a fábrica">${escapeHtml(formObs)}</textarea>
+              </div>
+
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-outline" id="trm-cancel-form">Cancelar</button>
+                <button type="submit" class="btn btn-success btn-lg" style="flex:1;">
+                  💾 SALVAR TERMO DE PRODUÇÃO
+                </button>
+              </div>
+            </form>
+          `;
+
+          const syncHeaderFields = () => {
+            formCliente = document.getElementById('trm-cliente')?.value || '';
+            formPedido = document.getElementById('trm-pedido')?.value || '';
+            formPrazo = document.getElementById('trm-prazo')?.value || '';
+            formTelefone = document.getElementById('trm-tel')?.value || '';
+            formObs = document.getElementById('trm-obs')?.value || '';
+          };
+
+          bodyEl.querySelectorAll('.trm-pick-cat').forEach((sel) => {
+            sel.addEventListener('change', () => {
+              syncHeaderFields();
+              const idx = Number(sel.dataset.idx);
+              const p = prodMap.get(sel.value);
+              if (p) {
+                draftItems[idx].produtoId = p.id;
+                draftItems[idx].nomeProduto = p.nome;
+                draftItems[idx].setor = p.setor;
+                draftItems[idx].unidade = p.unidade || 'UN';
+              } else {
+                draftItems[idx].produtoId = null;
+              }
+              drawForm();
+            });
+          });
+
+          bodyEl.querySelectorAll('.trm-it-nome').forEach((el) => {
+            el.addEventListener('input', () => {
+              draftItems[Number(el.dataset.idx)].nomeProduto = el.value;
+            });
+          });
+
+          bodyEl.querySelectorAll('.trm-it-setor').forEach((el) => {
+            el.addEventListener('change', () => {
+              syncHeaderFields();
+              draftItems[Number(el.dataset.idx)].setor = el.value;
+              drawForm();
+            });
+          });
+
+          bodyEl.querySelectorAll('.trm-it-qty').forEach((el) => {
+            el.addEventListener('input', () => {
+              draftItems[Number(el.dataset.idx)].quantidade = Number(el.value) || 0;
+            });
+          });
+
+          bodyEl.querySelectorAll('.trm-it-un').forEach((el) => {
+            el.addEventListener('change', () => {
+              draftItems[Number(el.dataset.idx)].unidade = el.value;
+            });
+          });
+
+          bodyEl.querySelectorAll('.trm-it-srv').forEach((el) => {
+            el.addEventListener('input', () => {
+              draftItems[Number(el.dataset.idx)].servico = el.value;
+            });
+          });
+
+          bodyEl.querySelectorAll('.trm-srv-chip').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              syncHeaderFields();
+              const idx = Number(btn.dataset.idx);
+              draftItems[idx].servico = btn.dataset.srv;
+              drawForm();
+            });
+          });
+
+          bodyEl.querySelectorAll('.trm-marc-chip').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              syncHeaderFields();
+              const idx = Number(btn.dataset.idx);
+              const mid = btn.dataset.mid;
+              const arr = draftItems[idx].marceneiroIds || [];
+              if (arr.includes(mid)) {
+                draftItems[idx].marceneiroIds = arr.filter((x) => x !== mid);
+              } else {
+                draftItems[idx].marceneiroIds = [...arr, mid];
+              }
+              drawForm();
+            });
+          });
+
+          bodyEl.querySelectorAll('.trm-it-obs').forEach((el) => {
+            el.addEventListener('input', () => {
+              draftItems[Number(el.dataset.idx)].observacao = el.value;
+            });
+          });
+
+          bodyEl.querySelectorAll('.btn-rm-item').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              syncHeaderFields();
+              draftItems.splice(Number(btn.dataset.idx), 1);
+              drawForm();
+            });
+          });
+
+          document.getElementById('trm-add-item')?.addEventListener('click', () => {
+            syncHeaderFields();
+            draftItems.push(createEmptyItem());
+            drawForm();
+          });
+
+          document.getElementById('trm-cancel-form')?.addEventListener('click', () => {
+            editingTerm = null;
+            setTab('termos');
+          });
+
+          document.getElementById('term-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            syncHeaderFields();
+            const res = await onMutate('SAVE_PRODUCTION_TERM', {
+              id: editingTerm?.id,
+              cliente: formCliente.trim(),
+              numeroPedido: formPedido.trim(),
+              prazo: formPrazo,
+              telefone: formTelefone.trim(),
+              observacoes: formObs.trim(),
+              itens: draftItems
+            });
+
+            if (res.ok) {
+              editingTerm = null;
+              showToast('✅ Termo de Produção salvo e enviado para a fábrica!');
+              activeTab = 'termos';
+              openPrintTermView(res.termo);
+            } else {
+              showToast(res.error || 'Erro ao salvar termo', 'error');
+            }
+          });
+        }
+
+        drawForm();
+      }
+
+      function renderBody() {
+        if (activeTab === 'estoque') renderEstoqueTab();
+        else if (activeTab === 'pedidos') renderPedidosTab();
+        else if (activeTab === 'termos') renderTermosListTab();
+        else if (activeTab === 'novo-termo') renderTermFormTab();
+        else renderEstoqueTab();
+      }
+
+      renderBody();
+    }
+  };
+}

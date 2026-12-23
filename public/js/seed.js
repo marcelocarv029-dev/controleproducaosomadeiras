@@ -81,6 +81,7 @@ export function createInitialDatabase() {
     conferencias: [],
     entradas: [],
     saidas: [],
+    termosProducao: [],
     pedidosStatus: {},
     divergencias: [],
     historicoAlteracoes: [],

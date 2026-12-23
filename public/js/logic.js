@@ -30,15 +30,26 @@ export const ROLES = {
   ADMIN: 'ADMIN',
   PRODUCAO: 'PRODUCAO',
   CONFERENCIA: 'CONFERENCIA',
-  PATRAO: 'PATRAO'
+  PATRAO: 'PATRAO',
+  VENDEDOR: 'VENDEDOR'
 };
 
 export const ROLE_LABELS = {
   ADMIN: 'Administrador',
   PRODUCAO: 'Produção',
   CONFERENCIA: 'Conferência',
-  PATRAO: 'Gestão / Patrão'
+  PATRAO: 'Gestão / Patrão',
+  VENDEDOR: 'Vendedor'
 };
+
+export const TERM_SERVICES = [
+  'Sem serviço',
+  'Instalação',
+  'Verniz / Pintura',
+  'Corte sob medida',
+  'Montagem',
+  'Frete / Entrega'
+];
 
 export const UNITS = ['UN', 'M', 'M²', 'KG', 'TON', 'JOGO', 'DÚZIA', 'PEÇA'];
 
@@ -170,6 +181,8 @@ export function getDefaultRouteForUser(user) {
       return 'painel';
     case ROLES.CONFERENCIA:
       return 'conferencia';
+    case ROLES.VENDEDOR:
+      return 'vendedor';
     case ROLES.PRODUCAO:
       return user.setor === SECTORS.MARCENARIA ? 'marcenaria' : 'premoldados';
     case ROLES.ADMIN:
@@ -207,11 +220,15 @@ export function canAccessModule(user, mod) {
     case 'quebras':
       return p === ROLES.PRODUCAO || p === ROLES.CONFERENCIA || p === ROLES.PATRAO;
     case 'pedidos':
-      return p === ROLES.PRODUCAO || p === ROLES.CONFERENCIA || p === ROLES.PATRAO;
+      return p === ROLES.PRODUCAO || p === ROLES.CONFERENCIA || p === ROLES.PATRAO || p === ROLES.VENDEDOR;
+    case 'vendedor':
+      return p === ROLES.VENDEDOR || p === ROLES.PATRAO;
+    case 'termos':
+      return p === ROLES.VENDEDOR || p === ROLES.PATRAO || p === ROLES.PRODUCAO || p === ROLES.CONFERENCIA;
     case 'conferencia':
     case 'entradas':
     case 'estoque':
-      return p === ROLES.CONFERENCIA || p === ROLES.PATRAO;
+      return p === ROLES.CONFERENCIA || p === ROLES.PATRAO || p === ROLES.VENDEDOR;
     case 'painel':
     case 'relatorios':
       return p === ROLES.PATRAO;
@@ -250,6 +267,46 @@ export function canRegisterProduction(user) {
 
 export function canRegisterBreakage(user) {
   return user && (user.perfil === ROLES.ADMIN || user.perfil === ROLES.PRODUCAO || user.perfil === ROLES.CONFERENCIA);
+}
+
+export function canManageTerms(user) {
+  return Boolean(user && (user.perfil === ROLES.ADMIN || user.perfil === ROLES.PATRAO || user.perfil === ROLES.VENDEDOR));
+}
+
+export function canUndoStockExit(user) {
+  return Boolean(user && (user.perfil === ROLES.ADMIN || user.perfil === ROLES.PATRAO || user.perfil === ROLES.CONFERENCIA));
+}
+
+export function getMarceneirosList(db) {
+  return (db?.usuarios || []).filter(
+    (u) => u && u.ativo !== false && u.perfil === ROLES.PRODUCAO && (u.setor === SECTORS.MARCENARIA || u.setor === 'AMBOS')
+  );
+}
+
+export function resolveMarceneirosFields(db, rawIds = []) {
+  const uniqueIds = Array.from(new Set((Array.isArray(rawIds) ? rawIds : []).filter(Boolean).map(String)));
+  const userMap = new Map((db?.usuarios || []).map((u) => [u.id, u]));
+  const marceneiroIds = [];
+  const marceneirosNomes = [];
+  for (const id of uniqueIds) {
+    const u = userMap.get(id);
+    if (u) {
+      marceneiroIds.push(u.id);
+      marceneirosNomes.push(u.nome);
+    }
+  }
+  return { marceneiroIds, marceneirosNomes };
+}
+
+export function formatMarceneiros(rec, userMap = null) {
+  if (!rec) return '';
+  if (Array.isArray(rec.marceneirosNomes) && rec.marceneirosNomes.length > 0) {
+    return rec.marceneirosNomes.join(', ');
+  }
+  if (Array.isArray(rec.marceneiroIds) && rec.marceneiroIds.length > 0 && userMap) {
+    return rec.marceneiroIds.map((id) => userMap.get(id)?.nome).filter(Boolean).join(', ');
+  }
+  return '';
 }
 
 /**
@@ -520,6 +577,177 @@ export function computeOrdersSummary(db, allowedSectors = null) {
   }
 
   return orders.sort((a, b) => b.lastDateTime.localeCompare(a.lastDateTime));
+}
+
+export function computeSalesOrders(db, refDate = new Date()) {
+  const today = getLocalDateStr(refDate);
+  const prodMap = new Map((db?.produtos || []).map((p) => [p.id, p]));
+  const userMap = new Map((db?.usuarios || []).map((u) => [u.id, u]));
+
+  // Agrupa produções por numeroPedido
+  const prodsByOrder = new Map();
+  for (const rec of db?.producoes || []) {
+    if (rec.tipoDestino !== 'PEDIDO') continue;
+    const num = String(rec.numeroPedido || '').trim();
+    if (!num) continue;
+    if (!prodsByOrder.has(num)) prodsByOrder.set(num, []);
+    prodsByOrder.get(num).push(rec);
+  }
+
+  // Indexa termos ativos por numeroPedido (mantém o mais recente se houver duplicata)
+  const termosByOrder = new Map();
+  for (const t of db?.termosProducao || []) {
+    if (!t || t.status === 'CANCELADO') continue;
+    const num = String(t.numeroPedido || '').trim();
+    if (!num) continue;
+    if (!termosByOrder.has(num)) {
+      termosByOrder.set(num, t);
+    }
+  }
+
+  const allOrderNums = new Set([
+    ...termosByOrder.keys(),
+    ...prodsByOrder.keys()
+  ]);
+
+  const result = [];
+  for (const numeroPedido of allOrderNums) {
+    const termo = termosByOrder.get(numeroPedido) || null;
+    const prodRecs = prodsByOrder.get(numeroPedido) || [];
+
+    const setoresSet = new Set();
+    let totalProduzida = 0;
+    let totalQuebrada = 0;
+    let totalAproveitavel = 0;
+    let totalEntradas = 0;
+    let pendentesCount = 0;
+    const marceneirosSet = new Set();
+    let lastActivity = termo?.atualizadoEm || termo?.criadoEm || '';
+
+    for (const r of prodRecs) {
+      const s = computeProductionSummary(r);
+      totalProduzida += s.produzida;
+      totalQuebrada += s.quebrada;
+      totalAproveitavel += s.aproveitavel;
+      if (s.entradaRealizada) {
+        totalEntradas += s.quantidadeEfetivaEntrada;
+      } else {
+        pendentesCount += 1;
+      }
+      setoresSet.add(r.setor);
+      const dt = `${r.data || ''} ${r.hora || ''}`;
+      if (dt > lastActivity) lastActivity = dt;
+      const mLabel = formatMarceneiros(r, userMap);
+      if (mLabel) {
+        mLabel.split(',').forEach((n) => {
+          const clean = n.trim();
+          if (clean) marceneirosSet.add(clean);
+        });
+      }
+    }
+
+    const itensProgresso = [];
+    let allTermItemsReady = true;
+
+    if (termo && Array.isArray(termo.itens) && termo.itens.length > 0) {
+      for (const it of termo.itens) {
+        setoresSet.add(it.setor);
+        const itNorm = normalizeText(it.nomeProduto || '');
+        const matchingRecs = prodRecs.filter((r) => {
+          if (it.produtoId && r.produtoId && r.produtoId === it.produtoId) return true;
+          const rProd = getRecordProduct(r, prodMap);
+          return itNorm && normalizeText(rProd?.nome || '') === itNorm;
+        });
+
+        let qtdProd = 0;
+        let qtdPronta = 0;
+        const itemMarceneiros = new Set(Array.isArray(it.marceneirosNomes) ? it.marceneirosNomes : []);
+
+        for (const mr of matchingRecs) {
+          const s = computeProductionSummary(mr);
+          qtdProd += s.aproveitavel;
+          if (s.entradaRealizada) {
+            qtdPronta += s.quantidadeEfetivaEntrada;
+          }
+          const mLabel = formatMarceneiros(mr, userMap);
+          if (mLabel) {
+            mLabel.split(',').forEach((n) => {
+              const clean = n.trim();
+              if (clean) itemMarceneiros.add(clean);
+            });
+          }
+        }
+
+        const pedida = Number(it.quantidade) || 0;
+        const pronto = pedida > 0 && qtdPronta >= pedida;
+        if (!pronto) allTermItemsReady = false;
+
+        let itemStatus = 'AGUARDANDO';
+        if (pronto) itemStatus = 'PRONTO';
+        else if (matchingRecs.length > 0 || qtdProd > 0) itemStatus = 'PRODUZINDO';
+
+        itensProgresso.push({
+          ...it,
+          qtdProduzida: qtdProd,
+          qtdPronta,
+          qtdRestante: Math.max(0, pedida - qtdPronta),
+          itemStatus,
+          marceneirosNomes: Array.from(itemMarceneiros)
+        });
+      }
+    } else {
+      allTermItemsReady = false;
+    }
+
+    // Status apenas até PRONTO (conforme solicitado para o painel do vendedor)
+    let orderStatus = 'AGUARDANDO';
+    if (termo) {
+      if (termo.itens?.length > 0 && allTermItemsReady) {
+        orderStatus = 'PRONTO';
+      } else if (prodRecs.length > 0) {
+        orderStatus = 'PRODUZINDO';
+      } else {
+        orderStatus = 'AGUARDANDO';
+      }
+    } else {
+      if (prodRecs.length > 0 && pendentesCount === 0) {
+        orderStatus = 'PRONTO';
+      } else if (prodRecs.length > 0) {
+        orderStatus = 'PRODUZINDO';
+      }
+    }
+
+    const prazo = termo?.prazo || '';
+    const atrasado = Boolean(prazo && prazo < today && orderStatus !== 'PRONTO');
+
+    result.push({
+      numeroPedido,
+      termo,
+      cliente: termo?.cliente || '',
+      prazo,
+      atrasado,
+      setores: Array.from(setoresSet),
+      itensProgresso,
+      prodRecs: prodRecs.slice().sort((a, b) => `${b.data} ${b.hora}`.localeCompare(`${a.data} ${a.hora}`)),
+      totalProduzida,
+      totalQuebrada,
+      totalAproveitavel,
+      totalEntradas,
+      pendentesCount,
+      marceneiros: Array.from(marceneirosSet),
+      orderStatus,
+      lastActivity
+    });
+  }
+
+  return result.sort((a, b) => {
+    // Primeiro atrasados, depois em aberto por prazo, depois por atividade recente
+    if (a.atrasado !== b.atrasado) return a.atrasado ? -1 : 1;
+    if (a.orderStatus === 'PRONTO' && b.orderStatus !== 'PRONTO') return 1;
+    if (b.orderStatus === 'PRONTO' && a.orderStatus !== 'PRONTO') return -1;
+    if (a.prazo && b.prazo && a.prazo !== b.prazo) return a.prazo.localeCompare(b.prazo);
+    return String(b.lastActivity || '').localeCompare(String(a.lastActivity || ''));
+  });
 }
 
 export function computeBreakageRanking(producoes = [], quebras = [], produtos = []) {
@@ -973,7 +1201,8 @@ export function executeGlobalSearch(db, rawQuery, user = null) {
     const prod = getRecordProduct(rec, prodMap);
     const resp = userMap.get(rec.usuarioId);
     const destinoStr = rec.tipoDestino === 'PEDIDO' ? `pedido ${rec.numeroPedido || ''}` : 'estoque';
-    const searchable = `${prod?.nome || ''} ${prod?.codigo || ''} ${SECTOR_SHORT[rec.setor]} ${resp?.nome || ''} ${s.statusBadge} ${rec.produtoNaoCadastrado ? 'nao cadastrado' : ''} ${destinoStr}`;
+    const marcStr = formatMarceneiros(rec, userMap);
+    const searchable = `${prod?.nome || ''} ${prod?.codigo || ''} ${SECTOR_SHORT[rec.setor]} ${resp?.nome || ''} ${s.statusBadge} ${rec.produtoNaoCadastrado ? 'nao cadastrado' : ''} ${destinoStr} ${marcStr}`;
     return matchesKeywords(searchable);
   }).sort((a, b) => `${b.data} ${b.hora}`.localeCompare(`${a.data} ${a.hora}`));
 
@@ -1069,6 +1298,7 @@ export function applySyncOp(db, op) {
         return { ok: false, error: 'Informe o número do pedido.' };
       }
 
+      const marcFields = resolveMarceneirosFields(db, p.marceneiroIds);
       const record = {
         id: p.id || generateId('prod_reg'),
         produtoId: produto.id,
@@ -1079,6 +1309,8 @@ export function applySyncOp(db, op) {
         quantidadeConferida: null,
         tipoDestino,
         numeroPedido,
+        marceneiroIds: marcFields.marceneiroIds,
+        marceneirosNomes: marcFields.marceneirosNomes,
         data: p.data || getLocalDateStr(),
         hora: p.hora || getLocalTimeStr(),
         usuarioId: actorId,
@@ -1128,6 +1360,7 @@ export function applySyncOp(db, op) {
         return { ok: false, error: 'Informe o número do pedido.' };
       }
 
+      const marcFieldsUnreg = resolveMarceneirosFields(db, p.marceneiroIds);
       const record = {
         id: p.id || generateId('prod_reg'),
         produtoId: null,
@@ -1145,6 +1378,8 @@ export function applySyncOp(db, op) {
         quantidadeConferida: null,
         tipoDestino,
         numeroPedido,
+        marceneiroIds: marcFieldsUnreg.marceneiroIds,
+        marceneirosNomes: marcFieldsUnreg.marceneirosNomes,
         data: p.data || getLocalDateStr(),
         hora: p.hora || getLocalTimeStr(),
         usuarioId: actorId,
@@ -1388,6 +1623,21 @@ export function applySyncOp(db, op) {
         status: rec.status,
         quantidade: qtdEntrada
       });
+
+      if (rec.tipoDestino === 'PEDIDO' && rec.numeroPedido) {
+        const orderInfo = computeSalesOrders(db).find((o) => o.numeroPedido === String(rec.numeroPedido).trim());
+        if (orderInfo && orderInfo.orderStatus === 'PRONTO') {
+          const cliTxt = orderInfo.cliente ? ` — ${orderInfo.cliente}` : '';
+          addNotification(
+            db,
+            'PEDIDO_PRONTO',
+            '🟢 Pedido PRONTO!',
+            `Pedido #${orderInfo.numeroPedido}${cliTxt} foi concluído e está pronto.`,
+            orderInfo.numeroPedido
+          );
+        }
+      }
+
       result.record = rec;
       result.entrada = entradaReg;
       break;
@@ -1421,6 +1671,11 @@ export function applySyncOp(db, op) {
       if (p.tipoDestino !== undefined) {
         rec.tipoDestino = p.tipoDestino === 'PEDIDO' ? 'PEDIDO' : 'ESTOQUE';
         rec.numeroPedido = rec.tipoDestino === 'PEDIDO' ? String(p.numeroPedido || '').trim() : null;
+      }
+      if (p.marceneiroIds !== undefined) {
+        const marcCorr = resolveMarceneirosFields(db, p.marceneiroIds);
+        rec.marceneiroIds = marcCorr.marceneiroIds;
+        rec.marceneirosNomes = marcCorr.marceneirosNomes;
       }
       if (p.quantidadeConferida !== undefined && p.quantidadeConferida !== null && p.quantidadeConferida !== '') {
         rec.quantidadeConferida = Number(p.quantidadeConferida);
@@ -1685,6 +1940,17 @@ export function applySyncOp(db, op) {
       const qty = Number(p.quantidade);
       if (!Number.isFinite(qty) || qty <= 0) return { ok: false, error: 'Quantidade de saída inválida' };
 
+      if (p.validarSaldo) {
+        const bal = computeStockBalances(db).find((b) => b.produto.id === produto.id);
+        const disponivel = bal ? bal.saldo : 0;
+        if (qty > disponivel) {
+          return {
+            ok: false,
+            error: `Saldo insuficiente. Disponível: ${disponivel} ${produto.unidade || 'UN'}.`
+          };
+        }
+      }
+
       db.saidas = db.saidas || [];
       const saidaReg = {
         id: p.id || generateId('sai'),
@@ -1693,18 +1959,132 @@ export function applySyncOp(db, op) {
         destino: String(p.destino || 'VENDA / CARREGAMENTO').trim(),
         numeroPedido: p.numeroPedido ? String(p.numeroPedido).trim() : null,
         motivo: String(p.motivo || '').trim(),
+        origem: p.origem || 'estoque',
         usuarioId: actorId,
+        usuarioNome: actorName,
         data: p.data || getLocalDateStr(),
         hora: p.hora || getLocalTimeStr(),
         criadoEm: new Date().toISOString()
       };
       db.saidas.unshift(saidaReg);
-      addAuditLog(db, 'saida', saidaReg.id, 'SAIDA_ESTOQUE', actorId, actorName, null, {
+      addAuditLog(db, 'saida', saidaReg.id, p.origem === 'venda' ? 'VENDA_ESTOQUE' : 'SAIDA_ESTOQUE', actorId, actorName, null, {
         produtoId: produto.id,
+        produtoNome: produto.nome,
         quantidade: qty,
-        destino: saidaReg.destino
+        destino: saidaReg.destino,
+        numeroPedido: saidaReg.numeroPedido
       });
       result.saida = saidaReg;
+      break;
+    }
+
+    case 'SAVE_PRODUCTION_TERM': {
+      const cliente = String(p.cliente || '').trim();
+      const numeroPedido = String(p.numeroPedido || '').trim();
+      const prazo = String(p.prazo || '').trim();
+      if (!cliente) return { ok: false, error: 'Informe o nome do cliente.' };
+      if (!numeroPedido) return { ok: false, error: 'Informe o número do pedido.' };
+      if (!prazo) return { ok: false, error: 'Informe o prazo de entrega.' };
+
+      const rawItens = Array.isArray(p.itens) ? p.itens : [];
+      const itens = rawItens
+        .map((it) => {
+          const nomeProduto = String(it?.nomeProduto || '').trim();
+          const qty = Number(it?.quantidade);
+          const marc = resolveMarceneirosFields(db, it?.marceneiroIds);
+          if (!nomeProduto || !Number.isFinite(qty) || qty <= 0) return null;
+          return {
+            id: it.id || generateId('it'),
+            produtoId: it.produtoId || null,
+            nomeProduto,
+            setor: it.setor === SECTORS.PRE_MOLDADOS ? SECTORS.PRE_MOLDADOS : SECTORS.MARCENARIA,
+            quantidade: qty,
+            unidade: String(it.unidade || 'UN').trim(),
+            servico: String(it.servico || '').trim(),
+            observacao: String(it.observacao || '').trim(),
+            marceneiroIds: marc.marceneiroIds,
+            marceneirosNomes: marc.marceneirosNomes
+          };
+        })
+        .filter(Boolean);
+
+      if (itens.length === 0) {
+        return { ok: false, error: 'Adicione pelo menos um produto válido ao Termo de Produção.' };
+      }
+
+      db.termosProducao = db.termosProducao || [];
+      const existing = p.id ? db.termosProducao.find((t) => t.id === p.id) : null;
+      const nowIso = new Date().toISOString();
+
+      if (existing) {
+        const anterior = {
+          cliente: existing.cliente,
+          numeroPedido: existing.numeroPedido,
+          prazo: existing.prazo,
+          itensCount: (existing.itens || []).length
+        };
+        existing.cliente = cliente;
+        existing.numeroPedido = numeroPedido;
+        existing.prazo = prazo;
+        existing.telefone = String(p.telefone || '').trim();
+        existing.observacoes = String(p.observacoes || '').trim();
+        existing.itens = itens;
+        existing.atualizadoEm = nowIso;
+        existing.atualizadoPorId = actorId;
+        addAuditLog(db, 'termo', existing.id, 'EDITAR_TERMO', actorId, actorName, anterior, {
+          cliente,
+          numeroPedido,
+          prazo,
+          itensCount: itens.length
+        });
+        result.termo = existing;
+      } else {
+        const novoTermo = {
+          id: p.id || generateId('trm'),
+          numeroPedido,
+          cliente,
+          prazo,
+          telefone: String(p.telefone || '').trim(),
+          observacoes: String(p.observacoes || '').trim(),
+          status: 'ABERTO',
+          itens,
+          vendedorId: actorId,
+          vendedorNome: actorName,
+          data: p.data || getLocalDateStr(),
+          hora: p.hora || getLocalTimeStr(),
+          criadoEm: nowIso,
+          atualizadoEm: nowIso
+        };
+        db.termosProducao.unshift(novoTermo);
+        addAuditLog(db, 'termo', novoTermo.id, 'CRIAR_TERMO', actorId, actorName, null, {
+          cliente,
+          numeroPedido,
+          prazo,
+          itensCount: itens.length
+        });
+        addNotification(
+          db,
+          'NOVO_TERMO',
+          '📝 Novo Termo de Produção',
+          `Pedido #${numeroPedido} — ${cliente} (${itens.length} item(ns)) • Prazo: ${prazo.split('-').reverse().join('/')}`,
+          novoTermo.id
+        );
+        result.termo = novoTermo;
+      }
+      break;
+    }
+
+    case 'CANCEL_PRODUCTION_TERM': {
+      db.termosProducao = db.termosProducao || [];
+      const termo = db.termosProducao.find((t) => t.id === p.termoId);
+      if (!termo) return { ok: false, error: 'Termo de produção não encontrado.' };
+      const prev = { status: termo.status };
+      termo.status = 'CANCELADO';
+      termo.canceladoEm = new Date().toISOString();
+      termo.canceladoPorId = actorId;
+      termo.motivoCancelamento = String(p.motivo || 'Cancelado pelo vendedor').trim();
+      addAuditLog(db, 'termo', termo.id, 'CANCELAR_TERMO', actorId, actorName, prev, { status: 'CANCELADO' }, termo.motivoCancelamento);
+      result.termo = termo;
       break;
     }
 

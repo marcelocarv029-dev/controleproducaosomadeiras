@@ -1,4 +1,4 @@
-const CACHE_NAME = 'controle-producao-v7';
+const CACHE_NAME = 'controle-producao-v8';
 
 const APP_SHELL = [
   '/',
@@ -20,6 +20,7 @@ const APP_SHELL = [
   '/js/ui/views-production.js',
   '/js/ui/views-conference.js',
   '/js/ui/views-orders.js',
+  '/js/ui/views-sales.js',
   '/js/ui/views-boss.js',
   '/js/ui/views-search.js',
   '/js/ui/views-admin.js'

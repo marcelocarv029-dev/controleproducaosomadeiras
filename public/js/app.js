@@ -22,6 +22,7 @@ import {
 } from './ui/views-production.js';
 import { renderConferenceView, renderEntriesHistoryView } from './ui/views-conference.js';
 import { renderOrdersView, renderStockView } from './ui/views-orders.js';
+import { renderSalesView } from './ui/views-sales.js';
 import { renderBossDashboardView } from './ui/views-boss.js';
 import { renderSearchView, renderHistoryView, renderReportsView } from './ui/views-search.js';
 import {
@@ -250,7 +251,15 @@ function render() {
       view = renderEntriesHistoryView(ctx);
       break;
     case 'pedidos':
-      view = renderOrdersView(ctx);
+      view = currentUser.perfil === 'VENDEDOR'
+        ? renderSalesView({ ...ctx, params: { ...routeParams, tab: 'pedidos' } })
+        : renderOrdersView(ctx);
+      break;
+    case 'vendedor':
+      view = renderSalesView(ctx);
+      break;
+    case 'termos':
+      view = renderSalesView({ ...ctx, params: { ...routeParams, tab: 'termos' } });
       break;
     case 'estoque':
       view = renderStockView(ctx);

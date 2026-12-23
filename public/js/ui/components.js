@@ -1,5 +1,5 @@
 import { escapeHtml, formatDateBR, formatNumber } from '../utils.js';
-import { ROLES, PROD_STATUS, canAccessModule, canUndoEntry, getRecordProduct } from '../logic.js';
+import { ROLES, SECTORS, PROD_STATUS, canAccessModule, canUndoEntry, getMarceneirosList, getRecordProduct } from '../logic.js';
 import { SYNC_STATUS } from '../sync.js';
 
 export function showToast(message, tone = 'success', duration = 2600) {
@@ -130,6 +130,14 @@ export function getBottomNavItems(user) {
     return items;
   }
 
+  if (user.perfil === ROLES.VENDEDOR) {
+    items.push({ route: 'vendedor', icon: '💼', label: 'VENDAS' });
+    items.push({ route: 'pedidos', icon: '🧾', label: 'PEDIDOS' });
+    items.push({ route: 'pesquisar', icon: '🔎', label: 'PESQUISAR' });
+    items.push({ route: 'inicio', icon: '☰', label: 'MENU' });
+    return items;
+  }
+
   if (user.perfil === ROLES.PRODUCAO) {
     items.push({ route: 'inicio', icon: '🏠', label: 'INÍCIO' });
     if (canAccessModule(user, 'premoldados')) {
@@ -222,6 +230,8 @@ export function openCorrectionModal({ rec, db, user, onMutate, onDone }) {
   const isEntradaRealizada = rec.status === PROD_STATUS.ENTRADA_REALIZADA;
   const userCanUndo = canUndoEntry(user);
   let selectedDest = rec.tipoDestino || 'ESTOQUE';
+  const marceneirosList = rec.setor === SECTORS.MARCENARIA ? getMarceneirosList(db) : [];
+  let selectedMarcIds = Array.isArray(rec.marceneiroIds) ? [...rec.marceneiroIds] : [];
 
   openModal({
     title: `✏️ Corrigir Lote: ${prod?.nome || 'Produto'}`,
@@ -254,6 +264,22 @@ export function openCorrectionModal({ rec, db, user, onMutate, onDone }) {
           <label for="sc-numpedido">Número do Pedido</label>
           <input id="sc-numpedido" class="input" type="text" value="${escapeHtml(rec.numeroPedido || '')}" placeholder="Ex: 1045" style="font-weight:700;" />
         </div>
+
+        ${marceneirosList.length > 0 ? `
+          <div class="field">
+            <label>Marceneiro(s) que fizeram o serviço</label>
+            <div class="chip-row" id="sc-marc-chips" style="margin-bottom:0;">
+              ${marceneirosList.map((m) => {
+                const active = selectedMarcIds.includes(m.id);
+                return `
+                  <button type="button" class="chip ${active ? 'active' : ''}" data-mid="${m.id}" style="min-height:36px;padding:6px 12px;font-size:0.84rem;">
+                    ${active ? '✓ ' : ''}🪚 ${escapeHtml(m.nome)}
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        ` : ''}
 
         <div class="field">
           <label for="sc-motivo">Motivo do Ajuste / Correção</label>
@@ -302,6 +328,23 @@ export function openCorrectionModal({ rec, db, user, onMutate, onDone }) {
         });
       });
 
+      document.querySelectorAll('#sc-marc-chips .chip').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const mid = btn.dataset.mid;
+          if (selectedMarcIds.includes(mid)) {
+            selectedMarcIds = selectedMarcIds.filter((id) => id !== mid);
+            btn.classList.remove('active');
+            btn.textContent = btn.textContent.replace(/^✓\s*/, '');
+          } else {
+            selectedMarcIds.push(mid);
+            btn.classList.add('active');
+            if (!btn.textContent.trim().startsWith('✓')) {
+              btn.textContent = `✓ ${btn.textContent.trim()}`;
+            }
+          }
+        });
+      });
+
       document.getElementById('shared-corr-form')?.addEventListener('submit', async (e) => {
         e.preventDefault();
         const novaQtd = Number(document.getElementById('sc-qtd').value);
@@ -327,6 +370,7 @@ export function openCorrectionModal({ rec, db, user, onMutate, onDone }) {
           quantidadeQuebrada: rec.quantidadeQuebrada || 0,
           tipoDestino: selectedDest,
           numeroPedido: numPedido,
+          ...(marceneirosList.length > 0 ? { marceneiroIds: selectedMarcIds } : {}),
           motivo: motivo || 'Correção de produção'
         });
 

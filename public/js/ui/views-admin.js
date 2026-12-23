@@ -233,6 +233,7 @@ export function renderUsersView({ db, onMutate }) {
       if (existing.perfil === ROLES.PATRAO) currentTipo = 'PATRAO';
       else if (existing.perfil === ROLES.ADMIN) currentTipo = 'ADMIN';
       else if (existing.perfil === ROLES.CONFERENCIA) currentTipo = 'CONFERENCIA';
+      else if (existing.perfil === ROLES.VENDEDOR) currentTipo = 'VENDEDOR';
       else if (existing.setor === SECTORS.MARCENARIA) currentTipo = 'MARCENARIA';
       else currentTipo = 'PRE_MOLDADOS';
     }
@@ -258,6 +259,7 @@ export function renderUsersView({ db, onMutate }) {
             <select id="uf-tipo" class="select" style="font-weight:700;">
               <option value="MARCENARIA" ${currentTipo === 'MARCENARIA' ? 'selected' : ''}>🪵 Marcenaria (Marceneiro / Produção)</option>
               <option value="PRE_MOLDADOS" ${currentTipo === 'PRE_MOLDADOS' ? 'selected' : ''}>🧱 Pré-Moldados (Operador / Produção)</option>
+              <option value="VENDEDOR" ${currentTipo === 'VENDEDOR' ? 'selected' : ''}>💼 Vendedor (Estoque / Pedidos / Termos)</option>
               <option value="PATRAO" ${currentTipo === 'PATRAO' ? 'selected' : ''}>👔 Patrão (Diretoria / Gestão)</option>
               <option value="CONFERENCIA" ${currentTipo === 'CONFERENCIA' ? 'selected' : ''}>📋 Conferência (Conferente)</option>
               <option value="ADMIN" ${currentTipo === 'ADMIN' ? 'selected' : ''}>⚙️ Administrador Geral</option>
@@ -289,6 +291,9 @@ export function renderUsersView({ db, onMutate }) {
           } else if (tipo === 'PRE_MOLDADOS') {
             perfil = ROLES.PRODUCAO;
             setor = SECTORS.PRE_MOLDADOS;
+          } else if (tipo === 'VENDEDOR') {
+            perfil = ROLES.VENDEDOR;
+            setor = 'AMBOS';
           } else if (tipo === 'PATRAO') {
             perfil = ROLES.PATRAO;
             setor = 'AMBOS';
@@ -326,6 +331,7 @@ export function renderUsersView({ db, onMutate }) {
     if (u.perfil === ROLES.PATRAO) return '<span class="status-pill status-green">👔 Patrão</span>';
     if (u.perfil === ROLES.ADMIN) return '<span class="status-pill status-purple">⚙️ Admin</span>';
     if (u.perfil === ROLES.CONFERENCIA) return '<span class="status-pill status-blue">📋 Conferência</span>';
+    if (u.perfil === ROLES.VENDEDOR) return '<span class="status-pill status-green">💼 Vendedor</span>';
     if (u.setor === SECTORS.MARCENARIA) return '<span class="status-pill status-orange">🪵 Marcenaria</span>';
     return '<span class="status-pill status-blue">🧱 Pré-Moldados</span>';
   };

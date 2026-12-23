@@ -11,8 +11,11 @@ import {
   UNITS,
   BREAKAGE_STAGES,
   computeProductionSummary,
+  computeSalesOrders,
   filterByPeriod,
   getAllowedSectorsForUser,
+  getMarceneirosList,
+  formatMarceneiros,
   canRegisterProduction,
   canRegisterBreakage,
   canCorrectProduction,
@@ -23,8 +26,10 @@ import { renderStatusPill, showToast, openModal, closeModal, compressImageFile, 
 import { startVoiceCapture } from '../voice.js';
 import { PRODUCT_PHOTOS } from '../seed.js';
 
-export function openNewUnregisteredProductModal({ sector = SECTORS.MARCENARIA, onMutate, onSaved }) {
+export function openNewUnregisteredProductModal({ db = null, sector = SECTORS.MARCENARIA, onMutate, onSaved }) {
   let fotoData = PRODUCT_PHOTOS.mesa;
+  const marceneirosList = sector === SECTORS.MARCENARIA && db ? getMarceneirosList(db) : [];
+  let selectedMarcIds = [];
 
   openModal({
     title: '📸 Novo Produto da Marcenaria',
@@ -72,6 +77,19 @@ export function openNewUnregisteredProductModal({ sector = SECTORS.MARCENARIA, o
           <input id="up-numpedido" class="input" type="text" placeholder="Ex: 1045" style="font-size:1.1rem;font-weight:700;" />
         </div>
 
+        ${marceneirosList.length > 0 ? `
+          <div class="field">
+            <label>Marceneiro(s) que fizeram o serviço — pode marcar mais de um</label>
+            <div class="chip-row" id="up-marc-chips" style="margin-bottom:0;">
+              ${marceneirosList.map((m) => `
+                <button type="button" class="chip" data-mid="${m.id}" style="min-height:36px;padding:6px 12px;font-size:0.84rem;">
+                  🪚 ${escapeHtml(m.nome)}
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+
         <button type="submit" class="btn btn-success btn-block btn-lg" style="margin-top:14px;">SALVAR PRODUÇÃO</button>
       </form>
     `,
@@ -92,6 +110,23 @@ export function openNewUnregisteredProductModal({ sector = SECTORS.MARCENARIA, o
             numPedInp.focus();
           } else {
             destBox.style.display = 'none';
+          }
+        });
+      });
+
+      document.querySelectorAll('#up-marc-chips .chip').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const mid = btn.dataset.mid;
+          if (selectedMarcIds.includes(mid)) {
+            selectedMarcIds = selectedMarcIds.filter((id) => id !== mid);
+            btn.classList.remove('active');
+            btn.textContent = btn.textContent.replace(/^✓\s*/, '');
+          } else {
+            selectedMarcIds.push(mid);
+            btn.classList.add('active');
+            if (!btn.textContent.trim().startsWith('✓')) {
+              btn.textContent = `✓ ${btn.textContent.trim()}`;
+            }
           }
         });
       });
@@ -135,7 +170,8 @@ export function openNewUnregisteredProductModal({ sector = SECTORS.MARCENARIA, o
           foto: fotoData,
           quantidade,
           tipoDestino: selectedDest,
-          numeroPedido: numPedido
+          numeroPedido: numPedido,
+          marceneiroIds: selectedMarcIds
         });
 
         if (res.ok) {
@@ -344,6 +380,7 @@ export function startVoiceProductionFlow({ db, user, onMutate, navigate }) {
 function renderSectorItemCard(rec, prod, userMap, canBreak, canCorrect = true) {
   const s = computeProductionSummary(rec);
   const resp = userMap.get(rec.usuarioId)?.nome || 'Operador';
+  const marcLabel = formatMarceneiros(rec, userMap);
   return `
     <div class="board-card">
       <div style="display:flex;gap:12px;align-items:center;">
@@ -353,6 +390,7 @@ function renderSectorItemCard(rec, prod, userMap, canBreak, canCorrect = true) {
           <div style="font-size:0.8rem;color:var(--text-muted);font-weight:700;margin-top:2px;">
             ${escapeHtml(rec.hora)} • ${escapeHtml(resp)}
           </div>
+          ${marcLabel ? `<div style="font-size:0.8rem;color:var(--blue);font-weight:700;margin-top:2px;">🪚 Marceneiro(s): ${escapeHtml(marcLabel)}</div>` : ''}
           <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;">
             ${renderStatusPill(s.statusTone, s.statusShort)}
             ${rec.tipoDestino === 'PEDIDO' ? renderStatusPill('blue', `📋 Pedido #${escapeHtml(rec.numeroPedido || '')}`) : renderStatusPill('gray', '📦 Estoque')}
@@ -462,6 +500,56 @@ export function renderSectorProductionView({ db, user, sector, navigate, onMutat
           `;
         })()}
 
+        ${(() => {
+          const pendingTerms = computeSalesOrders(db)
+            .filter((o) => o.termo && o.orderStatus !== 'PRONTO' && o.itensProgresso.some((it) => it.setor === sector && it.itemStatus !== 'PRONTO'));
+          if (pendingTerms.length === 0) return '';
+          return `
+            <div class="card" style="margin-bottom:14px;border-color:#93C5FD;background:#F8FAFF;">
+              <div class="fw-800" style="font-size:0.9rem;color:var(--blue);margin-bottom:8px;">
+                📝 TERMOS / PEDIDOS PARA PRODUZIR (${pendingTerms.length})
+              </div>
+              <div class="stack" style="gap:8px;">
+                ${pendingTerms.map((o) => {
+                  const setorItens = o.itensProgresso.filter((it) => it.setor === sector && it.itemStatus !== 'PRONTO');
+                  return `
+                    <div style="background:var(--surface);border:1px solid ${o.atrasado ? '#FCA5A5' : 'var(--border)'};border-radius:10px;padding:10px;">
+                      <div class="row-between" style="margin-bottom:6px;gap:6px;flex-wrap:wrap;">
+                        <div class="fw-800" style="font-size:0.92rem;">
+                          Pedido #${escapeHtml(o.numeroPedido)} — ${escapeHtml(o.cliente || '')}
+                        </div>
+                        <span class="status-pill ${o.atrasado ? 'status-red' : 'status-orange'}">
+                          ${o.atrasado ? '🔴 ATRASADO • ' : ''}Prazo ${formatDateBR(o.prazo)}
+                        </span>
+                      </div>
+                      <div class="stack" style="gap:6px;">
+                        ${setorItens.map((it) => `
+                          <div class="row-between" style="font-size:0.84rem;font-weight:700;gap:8px;flex-wrap:wrap;">
+                            <div>
+                              ${escapeHtml(it.nomeProduto)} — <strong>${formatNumber(it.qtdRestante || it.quantidade)} ${escapeHtml(it.unidade)}</strong> restante(s)
+                              ${it.servico && it.servico !== 'Sem serviço' ? `<div class="text-muted" style="font-size:0.76rem;">🔧 ${escapeHtml(it.servico)}</div>` : ''}
+                              ${it.marceneirosNomes?.length ? `<div class="text-muted" style="font-size:0.76rem;">🪚 ${escapeHtml(it.marceneirosNomes.join(', '))}</div>` : ''}
+                            </div>
+                            ${canProduce && it.produtoId ? `
+                              <button type="button" class="btn btn-primary btn-sm btn-launch-term-item"
+                                data-prod="${escapeHtml(it.produtoId)}"
+                                data-pedido="${escapeHtml(o.numeroPedido)}"
+                                data-qty="${it.qtdRestante || it.quantidade}"
+                                data-mids="${escapeHtml((it.marceneiroIds || []).join(','))}">
+                                Lançar
+                              </button>
+                            ` : ''}
+                          </div>
+                        `).join('')}
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          `;
+        })()}
+
         <div class="section-title">Produzidos hoje (${todayItems.length})</div>
 
         ${todayItems.length === 0 ? `
@@ -478,7 +566,19 @@ export function renderSectorProductionView({ db, user, sector, navigate, onMutat
     mount: () => {
       document.getElementById('btn-new-prod')?.addEventListener('click', () => navigate('registrar-producao', { sector }));
       document.getElementById('btn-new-unreg-prod')?.addEventListener('click', () => {
-        openNewUnregisteredProductModal({ sector, onMutate });
+        openNewUnregisteredProductModal({ db, sector, onMutate });
+      });
+      document.querySelectorAll('.btn-launch-term-item').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          navigate('registrar-producao', {
+            sector,
+            produtoId: btn.dataset.prod,
+            tipoDestino: 'PEDIDO',
+            numeroPedido: btn.dataset.pedido,
+            quantidade: btn.dataset.qty,
+            marceneiroIds: btn.dataset.mids ? btn.dataset.mids.split(',').filter(Boolean) : []
+          });
+        });
       });
       document.getElementById('btn-fast-prod')?.addEventListener('click', () => navigate('producao-rapida', { sector }));
       document.getElementById('btn-voice-prod')?.addEventListener('click', () => {
@@ -686,6 +786,7 @@ export function renderRegisterProductionView({ db, user, params = {}, navigate, 
 
           document.getElementById('reg-unreg-mar-btn')?.addEventListener('click', () => {
             openNewUnregisteredProductModal({
+              db,
               sector: SECTORS.MARCENARIA,
               onMutate,
               onSaved: () => navigate('marcenaria')
@@ -708,6 +809,14 @@ export function renderRegisterProductionView({ db, user, params = {}, navigate, 
           renderStep();
           return;
         }
+        const initialDest = params.tipoDestino === 'PEDIDO' ? 'PEDIDO' : 'ESTOQUE';
+        const initialPedido = params.numeroPedido || '';
+        const initialQty = params.quantidade || '';
+        const marceneirosList = prod.setor === SECTORS.MARCENARIA ? getMarceneirosList(db) : [];
+        let selectedMarcIds = Array.isArray(params.marceneiroIds) ? [...params.marceneiroIds] : [];
+        if (selectedMarcIds.length === 0 && marceneirosList.some((m) => m.id === user.id)) {
+          selectedMarcIds = [user.id];
+        }
 
         container.innerHTML = `
           <div class="card" style="max-width:480px;margin:0 auto;">
@@ -720,7 +829,7 @@ export function renderRegisterProductionView({ db, user, params = {}, navigate, 
             <form id="save-prod-form">
               <div class="field">
                 <label for="qty-input">QUANTIDADE (${escapeHtml(prod.unidade)})</label>
-                <input id="qty-input" type="number" min="0.01" step="any" inputmode="decimal" class="input input-qty" placeholder="0" required autofocus />
+                <input id="qty-input" type="number" min="0.01" step="any" inputmode="decimal" class="input input-qty" placeholder="0" value="${escapeHtml(initialQty)}" required autofocus />
               </div>
 
               <div class="qty-presets">
@@ -734,15 +843,31 @@ export function renderRegisterProductionView({ db, user, params = {}, navigate, 
               <div class="field" style="margin-top:14px;">
                 <label>Destino da Produção</label>
                 <div class="segmented-control" id="reg-destino-seg">
-                  <button type="button" class="segmented-btn active" data-dest="ESTOQUE">📦 Para Estoque</button>
-                  <button type="button" class="segmented-btn" data-dest="PEDIDO">📋 Para Pedido</button>
+                  <button type="button" class="segmented-btn ${initialDest === 'ESTOQUE' ? 'active' : ''}" data-dest="ESTOQUE">📦 Para Estoque</button>
+                  <button type="button" class="segmented-btn ${initialDest === 'PEDIDO' ? 'active' : ''}" data-dest="PEDIDO">📋 Para Pedido</button>
                 </div>
               </div>
 
-              <div class="field" id="reg-box-pedido" style="display:none;">
+              <div class="field" id="reg-box-pedido" style="${initialDest === 'PEDIDO' ? '' : 'display:none;'}">
                 <label for="reg-numpedido">Número do Pedido</label>
-                <input id="reg-numpedido" class="input" type="text" placeholder="Ex: 1045" style="font-size:1.15rem;font-weight:700;" />
+                <input id="reg-numpedido" class="input" type="text" value="${escapeHtml(initialPedido)}" placeholder="Ex: 1045" style="font-size:1.15rem;font-weight:700;" />
               </div>
+
+              ${marceneirosList.length > 0 ? `
+                <div class="field">
+                  <label>Marceneiro(s) que fizeram o serviço — pode selecionar mais de um</label>
+                  <div class="chip-row" id="reg-marc-chips" style="margin-bottom:0;">
+                    ${marceneirosList.map((m) => {
+                      const active = selectedMarcIds.includes(m.id);
+                      return `
+                        <button type="button" class="chip ${active ? 'active' : ''}" data-mid="${m.id}" style="min-height:38px;padding:6px 12px;font-size:0.86rem;">
+                          ${active ? '✓ ' : ''}🪚 ${escapeHtml(m.nome)}
+                        </button>
+                      `;
+                    }).join('')}
+                  </div>
+                </div>
+              ` : ''}
 
               <button type="submit" class="btn btn-success btn-block btn-lg" style="margin-top:16px;">SALVAR PRODUÇÃO</button>
             </form>
@@ -756,9 +881,26 @@ export function renderRegisterProductionView({ db, user, params = {}, navigate, 
         const qtyInp = document.getElementById('qty-input');
         qtyInp?.focus();
 
-        let selectedDest = 'ESTOQUE';
+        let selectedDest = initialDest;
         const destBox = document.getElementById('reg-box-pedido');
         const numPedInp = document.getElementById('reg-numpedido');
+
+        container.querySelectorAll('#reg-marc-chips .chip').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const mid = btn.dataset.mid;
+            if (selectedMarcIds.includes(mid)) {
+              selectedMarcIds = selectedMarcIds.filter((id) => id !== mid);
+              btn.classList.remove('active');
+              btn.textContent = btn.textContent.replace(/^✓\s*/, '');
+            } else {
+              selectedMarcIds.push(mid);
+              btn.classList.add('active');
+              if (!btn.textContent.trim().startsWith('✓')) {
+                btn.textContent = `✓ ${btn.textContent.trim()}`;
+              }
+            }
+          });
+        });
 
         container.querySelectorAll('#reg-destino-seg .segmented-btn').forEach((btn) => {
           btn.addEventListener('click', () => {
@@ -809,6 +951,7 @@ export function renderRegisterProductionView({ db, user, params = {}, navigate, 
             quantidade: qty,
             tipoDestino: selectedDest,
             numeroPedido: numPedido,
+            marceneiroIds: selectedMarcIds,
             origem: 'manual'
           });
           if (res.ok) {

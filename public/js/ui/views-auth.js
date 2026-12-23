@@ -70,6 +70,7 @@ export function renderHomeView({ user, navigate, onStartVoiceSearch }) {
     tiles.push({ route: 'marcenaria', icon: '🪵', label: 'MARCENARIA', cls: '' });
     tiles.push({ route: 'conferencia', icon: '📋', label: 'CONFERÊNCIA', cls: 'accent-blue' });
     tiles.push({ route: 'painel', icon: '👔', label: 'PAINEL', cls: 'accent-green' });
+    tiles.push({ route: 'vendedor', icon: '💼', label: 'VENDEDORES', cls: 'accent-blue' });
     tiles.push({ route: 'pedidos', icon: '🧾', label: 'PEDIDOS', cls: '' });
     tiles.push({ route: 'estoque', icon: '📦', label: 'ESTOQUE & SAÍDAS', cls: 'accent-green' });
     tiles.push({ route: 'entradas', icon: '📥', label: 'ENTRADAS', cls: '' });
@@ -85,6 +86,7 @@ export function renderHomeView({ user, navigate, onStartVoiceSearch }) {
       tiles.push({ route: 'marcenaria', icon: '🪵', label: 'MARCENARIA', cls: 'accent-orange' });
     }
     tiles.push({ route: 'producao-rapida', icon: '⚡', label: 'PRODUÇÃO RÁPIDA', cls: 'accent-green' });
+    tiles.push({ route: 'termos', icon: '📝', label: 'TERMOS DE PROD.', cls: 'accent-orange' });
     tiles.push({ route: 'pedidos', icon: '🧾', label: 'PEDIDOS', cls: '' });
     tiles.push({ action: 'voice-search', icon: '🎙️', label: 'PESQUISAR POR VOZ', cls: '' });
     tiles.push({ route: 'quebras', icon: '⚠️', label: 'QUEBRAS', cls: '' });
@@ -92,13 +94,20 @@ export function renderHomeView({ user, navigate, onStartVoiceSearch }) {
   } else if (user.perfil === ROLES.CONFERENCIA) {
     tiles.push({ route: 'conferencia', icon: '📋', label: 'CONFERÊNCIA', cls: 'accent-blue' });
     tiles.push({ route: 'estoque', icon: '📦', label: 'ESTOQUE & SAÍDAS', cls: 'accent-green' });
+    tiles.push({ route: 'termos', icon: '📝', label: 'TERMOS DE PROD.', cls: 'accent-orange' });
     tiles.push({ route: 'pedidos', icon: '🧾', label: 'PEDIDOS', cls: '' });
     tiles.push({ route: 'entradas', icon: '📥', label: 'ENTRADAS', cls: '' });
     tiles.push({ route: 'quebras', icon: '⚠️', label: 'QUEBRAS', cls: 'accent-orange' });
     tiles.push({ route: 'pesquisar', icon: '🔎', label: 'PESQUISAR', cls: '' });
     tiles.push({ route: 'historico', icon: '📑', label: 'HISTÓRICO', cls: '' });
+  } else if (user.perfil === ROLES.VENDEDOR) {
+    tiles.push({ route: 'vendedor', icon: '💼', label: 'ESTOQUE & VENDAS', cls: 'accent-green' });
+    tiles.push({ route: 'pedidos', icon: '🧾', label: 'STATUS PEDIDOS', cls: 'accent-blue' });
+    tiles.push({ route: 'termos', icon: '📝', label: 'TERMOS DE PROD.', cls: 'accent-orange' });
+    tiles.push({ route: 'pesquisar', icon: '🔎', label: 'PESQUISAR', cls: '' });
   } else if (user.perfil === ROLES.PATRAO) {
     tiles.push({ route: 'painel', icon: '👔', label: 'PAINEL DO PATRÃO', cls: 'accent-green' });
+    tiles.push({ route: 'vendedor', icon: '💼', label: 'VENDEDORES', cls: 'accent-blue' });
     tiles.push({ route: 'pedidos', icon: '🧾', label: 'PEDIDOS', cls: 'accent-blue' });
     tiles.push({ route: 'estoque', icon: '📦', label: 'ESTOQUE & SAÍDAS', cls: '' });
     tiles.push({ route: 'premoldados', icon: '🧱', label: 'PRÉ-MOLDADOS', cls: '' });

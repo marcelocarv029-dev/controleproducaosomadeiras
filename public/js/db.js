@@ -107,6 +107,7 @@ export async function loadLocalState() {
 
   // Garante campos novos em bancos antigos
   if (!Array.isArray(state.saidas)) state.saidas = [];
+  if (!Array.isArray(state.termosProducao)) state.termosProducao = [];
   if (!state.pedidosStatus || typeof state.pedidosStatus !== 'object') state.pedidosStatus = {};
   if (!state.config || typeof state.config !== 'object') {
     state.config = { metasDiarias: { PRE_MOLDADOS: 0, MARCENARIA: 0 } };
