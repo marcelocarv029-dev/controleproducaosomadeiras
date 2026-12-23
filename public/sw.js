@@ -1,4 +1,4 @@
-const CACHE_NAME = 'controle-producao-v11';
+const CACHE_NAME = 'controle-producao-v12';
 
 const APP_SHELL = [
   '/',

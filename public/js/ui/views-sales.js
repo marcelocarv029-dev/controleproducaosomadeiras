@@ -15,6 +15,7 @@ import {
   TERM_SERVICES,
   computeStockBalances,
   computeSalesOrders,
+  canAccessModule,
   canManageTerms,
   canUndoStockExit,
   getMarceneirosList
@@ -200,8 +201,12 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
   let editingTerm = null;
   let draftPreloadItem = params.preloadItem || null;
 
+  const canAccessSalesPanel = canAccessModule(user, 'vendedor');
   const canManage = canManageTerms(user);
   const canUndoExit = canUndoStockExit(user);
+  if (!canAccessSalesPanel) {
+    activeTab = 'termos';
+  }
   const prodMap = new Map((db.produtos || []).map((p) => [p.id, p]));
   const userMap = new Map((db.usuarios || []).map((u) => [u.id, u]));
   const marceneiros = getMarceneirosList(db);
@@ -238,22 +243,26 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
       <div class="main-content">
         <div class="page-header no-print">
           <div>
-            <h1 class="page-title">💼 PAINEL DO VENDEDOR</h1>
-            <div class="page-date">Estoque disponível, baixa de vendas, pedidos até PRONTO e termos de produção</div>
+            <h1 class="page-title">${canAccessSalesPanel ? '💼 PAINEL DO VENDEDOR' : '📝 TERMOS DE PRODUÇÃO'}</h1>
+            <div class="page-date">${canAccessSalesPanel
+              ? 'Estoque disponível, baixa de vendas, pedidos até PRONTO e termos de produção'
+              : 'Pedidos emitidos para fabricação e impressão'}</div>
           </div>
           ${canManage ? `
             <button type="button" class="btn btn-primary btn-sm" id="sales-new-term-top">+ NOVO TERMO</button>
           ` : ''}
         </div>
 
-        <div class="chip-row no-print" id="sales-tabs">
-          <button type="button" class="chip ${activeTab === 'estoque' ? 'active' : ''}" data-tab="estoque">📦 Estoque &amp; Vendas</button>
-          <button type="button" class="chip ${activeTab === 'pedidos' ? 'active' : ''}" data-tab="pedidos">📋 Status dos Pedidos</button>
-          <button type="button" class="chip ${activeTab === 'termos' ? 'active' : ''}" data-tab="termos">📝 Termos de Produção</button>
-          ${canManage ? `
-            <button type="button" class="chip ${activeTab === 'novo-termo' ? 'active' : ''}" data-tab="novo-termo">➕ Novo Termo</button>
-          ` : ''}
-        </div>
+        ${canAccessSalesPanel ? `
+          <div class="chip-row no-print" id="sales-tabs">
+            <button type="button" class="chip ${activeTab === 'estoque' ? 'active' : ''}" data-tab="estoque">📦 Estoque &amp; Vendas</button>
+            <button type="button" class="chip ${activeTab === 'pedidos' ? 'active' : ''}" data-tab="pedidos">📋 Status dos Pedidos</button>
+            <button type="button" class="chip ${activeTab === 'termos' ? 'active' : ''}" data-tab="termos">📝 Termos de Produção</button>
+            ${canManage ? `
+              <button type="button" class="chip ${activeTab === 'novo-termo' ? 'active' : ''}" data-tab="novo-termo">➕ Novo Termo</button>
+            ` : ''}
+          </div>
+        ` : ''}
 
         <div id="sales-body"></div>
       </div>
