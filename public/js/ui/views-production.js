@@ -2,7 +2,8 @@ import {
   escapeHtml,
   formatDateBR,
   formatNumber,
-  getLocalDateStr
+  getLocalDateStr,
+  normalizeText
 } from '../utils.js';
 import {
   SECTORS,
@@ -262,7 +263,7 @@ export function startVoiceProductionFlow({ db, user, onMutate, navigate }) {
             produtoId: prodId,
             quantidade: qty,
             tipoDestino: selectedDest,
-            numeroPedido,
+            numeroPedido: numPedido,
             origem: 'voz'
           });
           if (res.ok) {
@@ -572,11 +573,16 @@ export function renderRegisterProductionView({ db, user, params = {}, navigate, 
   const allowedSectors = getAllowedSectorsForUser(user);
   let selectedSector = params.sector && allowedSectors.includes(params.sector) ? params.sector : (allowedSectors.length === 1 ? allowedSectors[0] : 'ALL');
   let selectedProductId = params.produtoId || null;
+  let searchTerm = '';
 
   const activeProducts = db.produtos.filter((p) => p.ativo !== false && allowedSectors.includes(p.setor));
 
-  const getFilteredProducts = () =>
-    selectedSector === 'ALL' ? activeProducts : activeProducts.filter((p) => p.setor === selectedSector);
+  const getFilteredProducts = () => {
+    const bySector = selectedSector === 'ALL' ? activeProducts : activeProducts.filter((p) => p.setor === selectedSector);
+    const q = normalizeText(searchTerm);
+    if (!q) return bySector;
+    return bySector.filter((p) => normalizeText(`${p.nome} ${p.codigo || ''} ${p.descricao || ''}`).includes(q));
+  };
 
   return {
     html: `
@@ -605,28 +611,24 @@ export function renderRegisterProductionView({ db, user, params = {}, navigate, 
 
       function renderStep() {
         if (!selectedProductId) {
-          const list = getFilteredProducts();
-          container.innerHTML = `
-            ${allowedSectors.length > 1 ? `
-              <div class="chip-row">
-                <button type="button" class="chip ${selectedSector === 'ALL' ? 'active' : ''}" data-sec="ALL">Todos</button>
-                <button type="button" class="chip ${selectedSector === SECTORS.PRE_MOLDADOS ? 'active' : ''}" data-sec="${SECTORS.PRE_MOLDADOS}">🧱 Pré-Moldados</button>
-                <button type="button" class="chip ${selectedSector === SECTORS.MARCENARIA ? 'active' : ''}" data-sec="${SECTORS.MARCENARIA}">🪵 Marcenaria</button>
-              </div>
-            ` : ''}
-
-            ${(selectedSector === SECTORS.MARCENARIA || selectedSector === 'ALL') && allowedSectors.includes(SECTORS.MARCENARIA) ? `
-              <button type="button" class="btn btn-soft-amber btn-block" id="reg-unreg-mar-btn" style="margin-bottom:12px;">
-                📸 + PRODUTO NOVO DA MARCENARIA (TIRAR FOTO)
-              </button>
-            ` : ''}
-
-            ${list.length === 0 ? `
-              <div class="empty-state">
-                Nenhum produto cadastrado neste setor ainda.<br/>
-                Entre como Administrador em <strong>🏷️ PRODUTOS</strong> para cadastrar.
-              </div>
-            ` : `
+          const renderGridHtml = () => {
+            const list = getFilteredProducts();
+            if (activeProducts.filter((p) => selectedSector === 'ALL' || p.setor === selectedSector).length === 0) {
+              return `
+                <div class="empty-state">
+                  Nenhum produto cadastrado neste setor ainda.<br/>
+                  Entre como Administrador em <strong>🏷️ PRODUTOS</strong> para cadastrar.
+                </div>
+              `;
+            }
+            if (list.length === 0) {
+              return `
+                <div class="empty-state">
+                  Nenhum produto encontrado para "<strong>${escapeHtml(searchTerm.trim())}</strong>".
+                </div>
+              `;
+            }
+            return `
               <div class="grid-cards grid-cards-3">
                 ${list.map((p) => `
                   <button type="button" class="product-select-card" data-pick-prod="${p.id}">
@@ -636,8 +638,51 @@ export function renderRegisterProductionView({ db, user, params = {}, navigate, 
                   </button>
                 `).join('')}
               </div>
-            `}
+            `;
+          };
+
+          const bindPickButtons = () => {
+            container.querySelectorAll('[data-pick-prod]').forEach((btn) => {
+              btn.addEventListener('click', () => {
+                selectedProductId = btn.dataset.pickProd;
+                renderStep();
+              });
+            });
+          };
+
+          container.innerHTML = `
+            ${allowedSectors.length > 1 ? `
+              <div class="chip-row">
+                <button type="button" class="chip ${selectedSector === 'ALL' ? 'active' : ''}" data-sec="ALL">Todos</button>
+                <button type="button" class="chip ${selectedSector === SECTORS.PRE_MOLDADOS ? 'active' : ''}" data-sec="${SECTORS.PRE_MOLDADOS}">🧱 Pré-Moldados</button>
+                <button type="button" class="chip ${selectedSector === SECTORS.MARCENARIA ? 'active' : ''}" data-sec="${SECTORS.MARCENARIA}">🪵 Marcenaria</button>
+              </div>
+            ` : ''}
+
+            <div class="field" style="margin-bottom:12px;">
+              <input id="reg-prod-search" type="search" class="input" placeholder="🔎 Pesquisar produto por nome ou código..." value="${escapeHtml(searchTerm)}" autocomplete="off" />
+            </div>
+
+            ${(selectedSector === SECTORS.MARCENARIA || selectedSector === 'ALL') && allowedSectors.includes(SECTORS.MARCENARIA) ? `
+              <button type="button" class="btn btn-soft-amber btn-block" id="reg-unreg-mar-btn" style="margin-bottom:12px;">
+                📸 + PRODUTO NOVO DA MARCENARIA (TIRAR FOTO)
+              </button>
+            ` : ''}
+
+            <div id="reg-prod-grid-wrap">
+              ${renderGridHtml()}
+            </div>
           `;
+
+          const searchInp = document.getElementById('reg-prod-search');
+          const gridWrap = document.getElementById('reg-prod-grid-wrap');
+          searchInp?.addEventListener('input', (e) => {
+            searchTerm = e.target.value;
+            if (gridWrap) {
+              gridWrap.innerHTML = renderGridHtml();
+              bindPickButtons();
+            }
+          });
 
           document.getElementById('reg-unreg-mar-btn')?.addEventListener('click', () => {
             openNewUnregisteredProductModal({
@@ -653,12 +698,7 @@ export function renderRegisterProductionView({ db, user, params = {}, navigate, 
               renderStep();
             });
           });
-          container.querySelectorAll('[data-pick-prod]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-              selectedProductId = btn.dataset.pickProd;
-              renderStep();
-            });
-          });
+          bindPickButtons();
           return;
         }
 
@@ -680,7 +720,7 @@ export function renderRegisterProductionView({ db, user, params = {}, navigate, 
             <form id="save-prod-form">
               <div class="field">
                 <label for="qty-input">QUANTIDADE (${escapeHtml(prod.unidade)})</label>
-                <input id="qty-input" type="number" min="1" step="any" inputmode="decimal" class="input input-qty" placeholder="0" required autofocus />
+                <input id="qty-input" type="number" min="0.01" step="any" inputmode="decimal" class="input input-qty" placeholder="0" required autofocus />
               </div>
 
               <div class="qty-presets">
@@ -768,7 +808,7 @@ export function renderRegisterProductionView({ db, user, params = {}, navigate, 
             produtoId: prod.id,
             quantidade: qty,
             tipoDestino: selectedDest,
-            numeroPedido,
+            numeroPedido: numPedido,
             origem: 'manual'
           });
           if (res.ok) {
@@ -808,6 +848,11 @@ export function renderFastProductionView({ db, user, params = {}, navigate, onMu
 
         <div class="card">
           <form id="fast-prod-form">
+            <div class="field" style="margin-bottom:8px;">
+              <label for="fast-prod-search">Pesquisar produto</label>
+              <input id="fast-prod-search" type="search" class="input" placeholder="🔎 Digite o nome ou código do produto..." autocomplete="off" />
+            </div>
+
             <div class="field">
               <label for="fast-prod-select">Produto</label>
               <select id="fast-prod-select" class="select" required>
@@ -822,7 +867,7 @@ export function renderFastProductionView({ db, user, params = {}, navigate, onMu
 
             <div class="field">
               <label for="fast-qty">Quantidade</label>
-              <input id="fast-qty" type="number" min="1" step="any" inputmode="decimal" class="input input-qty" placeholder="0" required />
+              <input id="fast-qty" type="number" min="0.01" step="any" inputmode="decimal" class="input input-qty" placeholder="0" required />
             </div>
 
             <div class="field">
@@ -849,6 +894,7 @@ export function renderFastProductionView({ db, user, params = {}, navigate, onMu
       </div>
     `,
     mount: () => {
+      const searchInp = document.getElementById('fast-prod-search');
       const sel = document.getElementById('fast-prod-select');
       const qtyInp = document.getElementById('fast-qty');
       const preview = document.getElementById('fast-prod-preview');
@@ -856,6 +902,51 @@ export function renderFastProductionView({ db, user, params = {}, navigate, onMu
       let selectedDest = 'ESTOQUE';
       const destBox = document.getElementById('fast-box-pedido');
       const numPedInp = document.getElementById('fast-numpedido');
+
+      const updateFastPreview = (prod) => {
+        if (prod) {
+          preview.style.display = 'flex';
+          preview.style.alignItems = 'center';
+          preview.style.gap = '10px';
+          preview.innerHTML = `
+            <img src="${prod.foto}" alt="" style="width:60px;height:60px;object-fit:contain;border-radius:10px;border:1px solid var(--border);background:var(--surface-alt);" />
+            <div>
+              <div class="fw-800">${escapeHtml(prod.nome)}</div>
+              <div class="text-muted" style="font-size:0.85rem;font-weight:700;">${SECTOR_LABELS[prod.setor]} • ${escapeHtml(prod.unidade)}</div>
+            </div>
+          `;
+        } else {
+          preview.style.display = 'none';
+        }
+      };
+
+      const renderFastOptions = (term = '') => {
+        const q = normalizeText(term);
+        const filtered = q
+          ? products.filter((p) => normalizeText(`${p.nome} ${p.codigo || ''} ${p.descricao || ''}`).includes(q))
+          : products;
+        const currentVal = sel.value;
+        const optionsHtml = filtered.length === 0
+          ? `<option value="">[ nenhum produto encontrado ]</option>`
+          : `<option value="">[ selecionar produto${q ? ` (${filtered.length})` : ''} ]</option>` +
+            filtered.map((p) => `<option value="${p.id}">${escapeHtml(p.nome)} (${escapeHtml(p.unidade)})</option>`).join('');
+        sel.innerHTML = optionsHtml;
+
+        if (q && filtered.length === 1) {
+          sel.value = filtered[0].id;
+          updateFastPreview(filtered[0]);
+        } else if (filtered.some((p) => p.id === currentVal)) {
+          sel.value = currentVal;
+          updateFastPreview(filtered.find((p) => p.id === currentVal));
+        } else {
+          sel.value = '';
+          updateFastPreview(null);
+        }
+      };
+
+      searchInp?.addEventListener('input', (e) => {
+        renderFastOptions(e.target.value);
+      });
 
       document.querySelectorAll('#fast-destino-seg .segmented-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -877,21 +968,8 @@ export function renderFastProductionView({ db, user, params = {}, navigate, onMu
 
       sel?.addEventListener('change', () => {
         const prod = products.find((p) => p.id === sel.value);
-        if (prod) {
-          preview.style.display = 'flex';
-          preview.style.alignItems = 'center';
-          preview.style.gap = '10px';
-          preview.innerHTML = `
-            <img src="${prod.foto}" alt="" style="width:60px;height:60px;object-fit:contain;border-radius:10px;border:1px solid var(--border);background:var(--surface-alt);" />
-            <div>
-              <div class="fw-800">${escapeHtml(prod.nome)}</div>
-              <div class="text-muted" style="font-size:0.85rem;font-weight:700;">${SECTOR_LABELS[prod.setor]} • ${escapeHtml(prod.unidade)}</div>
-            </div>
-          `;
-          qtyInp.focus();
-        } else {
-          preview.style.display = 'none';
-        }
+        updateFastPreview(prod);
+        if (prod) qtyInp.focus();
       });
 
       document.getElementById('fast-prod-form')?.addEventListener('submit', async (e) => {
@@ -917,7 +995,7 @@ export function renderFastProductionView({ db, user, params = {}, navigate, onMu
           produtoId: prod.id,
           quantidade: qty,
           tipoDestino: selectedDest,
-          numeroPedido,
+          numeroPedido: numPedido,
           origem: 'rapida'
         });
 
@@ -929,7 +1007,7 @@ export function renderFastProductionView({ db, user, params = {}, navigate, onMu
             unidade: prod.unidade,
             hora: res.record.hora,
             tipoDestino: selectedDest,
-            numeroPedido
+            numeroPedido: numPedido
           });
           listEl.innerHTML = sessionSaved.map((item) => `
             <div class="card row-between" style="padding:12px 14px;">
@@ -946,10 +1024,13 @@ export function renderFastProductionView({ db, user, params = {}, navigate, onMu
           `).join('');
 
           // Reset inputs and remain on same screen!
+          if (searchInp) searchInp.value = '';
+          renderFastOptions('');
           sel.value = '';
           qtyInp.value = '';
           preview.style.display = 'none';
-          sel.focus();
+          if (searchInp) searchInp.focus();
+          else sel.focus();
         } else {
           showToast(res.error || 'Erro ao salvar', 'error');
         }
