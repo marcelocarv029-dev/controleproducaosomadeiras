@@ -1105,7 +1105,7 @@ img {
 
 .pt-table { width: 100%; border-collapse: collapse; font-size: 0.88em; margin-bottom: 10px; }
 .pt-table th, .pt-table td { border: 1px solid #CBD5E1; padding: 6px 8px; }
-.pt-item-photo { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; border: 1px solid #CBD5E1; flex-shrink: 0; }
+.pt-item-photo { width: 110px; height: 110px; object-fit: contain; background: #fff; padding: 2px; border-radius: 8px; border: 1px solid #CBD5E1; flex-shrink: 0; }
 
 .pt-obs { border: 1px solid #CBD5E1; border-radius: 8px; padding: 7px 10px; margin-bottom: 10px; font-size: 0.86em; }
 
@@ -1140,7 +1140,7 @@ img {
 .print-term-compact-2 .pt-header { padding-bottom: 5px; margin-bottom: 7px; }
 .print-term-compact-2 .pt-info-grid { padding: 6px 8px; margin-bottom: 7px; }
 .print-term-compact-2 .pt-table th, .print-term-compact-2 .pt-table td { padding: 4px 6px; }
-.print-term-compact-2 .pt-item-photo { width: 34px; height: 34px; }
+.print-term-compact-2 .pt-item-photo { width: 84px; height: 84px; }
 .print-term-compact-2 .pt-sigs { margin-top: 18px !important; }
 .print-term-compact-2 .print-term-cutline { margin: 14px 0; }
 
@@ -1149,7 +1149,7 @@ img {
 .print-term-compact-3 .pt-info-grid { padding: 4px 6px; margin-bottom: 5px; gap: 6px; }
 .print-term-compact-3 .pt-table { margin-bottom: 5px; }
 .print-term-compact-3 .pt-table th, .print-term-compact-3 .pt-table td { padding: 3px 5px; }
-.print-term-compact-3 .pt-item-photo { width: 26px; height: 26px; }
+.print-term-compact-3 .pt-item-photo { width: 62px; height: 62px; }
 .print-term-compact-3 .pt-obs { padding: 4px 6px; margin-bottom: 5px; }
 .print-term-compact-3 .pt-sigs { margin-top: 12px !important; }
 .print-term-compact-3 .print-term-cutline { margin: 9px 0; }
