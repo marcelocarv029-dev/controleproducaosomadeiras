@@ -1028,9 +1028,18 @@ img {
     padding: 0 !important;
     max-width: 100% !important;
   }
+
+  .print-term-copy {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .print-term-cutline {
+    break-after: auto !important;
+  }
 }
 
-/* Termo de Produção — visualização / impressão */
+/* Termo de Produção — visualização / impressão (1, 2 ou 3 vias otimizadas) */
 .print-term-overlay {
   position: fixed;
   inset: 0;
@@ -1048,6 +1057,8 @@ img {
   display: flex;
   gap: 8px;
   justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
   width: 100%;
   max-width: 780px;
 }
@@ -1058,6 +1069,87 @@ img {
   background: #ffffff;
   color: #0F172A;
   border-radius: 14px;
-  padding: 24px;
+  padding: 20px;
   box-shadow: var(--shadow-md);
 }
+
+.print-term-copy {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.pt-header {
+  border-bottom: 2px solid #111;
+  padding-bottom: 8px;
+  margin-bottom: 10px;
+}
+
+.pt-brand { font-size: 1.15em; font-weight: 900; color: #0F172A; }
+.pt-title { font-size: 1em; font-weight: 800; color: #1D4ED8; margin-top: 2px; }
+.pt-via { color: #475569; font-size: 0.85em; }
+.pt-meta { text-align: right; font-size: 0.8em; color: #334155; font-weight: 700; }
+
+.pt-info-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid #CBD5E1;
+  border-radius: 8px;
+  background: #F8FAFC;
+}
+
+.pt-lbl { font-size: 0.68em; font-weight: 800; color: #64748B; text-transform: uppercase; }
+.pt-val { font-size: 0.98em; font-weight: 800; color: #0F172A; }
+
+.pt-table { width: 100%; border-collapse: collapse; font-size: 0.88em; margin-bottom: 10px; }
+.pt-table th, .pt-table td { border: 1px solid #CBD5E1; padding: 6px 8px; }
+.pt-item-photo { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; border: 1px solid #CBD5E1; flex-shrink: 0; }
+
+.pt-obs { border: 1px solid #CBD5E1; border-radius: 8px; padding: 7px 10px; margin-bottom: 10px; font-size: 0.86em; }
+
+.pt-sigs {
+  margin-top: 28px !important;
+  padding-top: 4px !important;
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.pt-sigs .print-signature-box { flex: 1; text-align: center; }
+.pt-sigs .print-signature-box div { border-top: 1px solid #111; padding-top: 4px; font-size: 0.78em; font-weight: 700; }
+
+.print-term-cutline {
+  border-top: 1px dashed #64748B;
+  margin: 12px 0;
+  position: relative;
+  height: 1px;
+}
+.print-term-cutline span {
+  position: absolute;
+  top: -10px;
+  left: 8px;
+  background: #fff;
+  padding: 0 4px;
+  font-size: 0.85em;
+  color: #64748B;
+}
+
+/* Espaçamento otimizado para caber 2 ou 3 vias na mesma folha A4 sem cortar */
+.print-term-compact-2 { font-size: 0.86em; }
+.print-term-compact-2 .pt-header { padding-bottom: 5px; margin-bottom: 7px; }
+.print-term-compact-2 .pt-info-grid { padding: 6px 8px; margin-bottom: 7px; }
+.print-term-compact-2 .pt-table th, .print-term-compact-2 .pt-table td { padding: 4px 6px; }
+.print-term-compact-2 .pt-item-photo { width: 34px; height: 34px; }
+.print-term-compact-2 .pt-sigs { margin-top: 18px !important; }
+.print-term-compact-2 .print-term-cutline { margin: 14px 0; }
+
+.print-term-compact-3 { font-size: 0.74em; }
+.print-term-compact-3 .pt-header { padding-bottom: 4px; margin-bottom: 5px; }
+.print-term-compact-3 .pt-info-grid { padding: 4px 6px; margin-bottom: 5px; gap: 6px; }
+.print-term-compact-3 .pt-table { margin-bottom: 5px; }
+.print-term-compact-3 .pt-table th, .print-term-compact-3 .pt-table td { padding: 3px 5px; }
+.print-term-compact-3 .pt-item-photo { width: 26px; height: 26px; }
+.print-term-compact-3 .pt-obs { padding: 4px 6px; margin-bottom: 5px; }
+.print-term-compact-3 .pt-sigs { margin-top: 12px !important; }
+.print-term-compact-3 .print-term-cutline { margin: 9px 0; }

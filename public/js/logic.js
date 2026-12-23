@@ -2006,6 +2006,7 @@ export function applySyncOp(db, op) {
             unidade: String(it.unidade || 'UN').trim(),
             servico: String(it.servico || '').trim(),
             observacao: String(it.observacao || '').trim(),
+            foto: String(it.foto || '').trim(),
             marceneiroIds: marc.marceneiroIds,
             marceneirosNomes: marc.marceneirosNomes
           };
@@ -2160,6 +2161,33 @@ export function applySyncOp(db, op) {
       };
       addAuditLog(db, 'config', 'metas', 'SALVAR_CONFIG', actorId, actorName, prev, db.config);
       result.config = db.config;
+      break;
+    }
+
+    case 'SAVE_CUSTOM_SERVICE_TAG': {
+      const label = String(p.tag || '').trim();
+      if (!label) return { ok: false, error: 'Informe o nome da tag de serviço.' };
+      db.config = db.config || { metasDiarias: { PRE_MOLDADOS: 0, MARCENARIA: 0 } };
+      db.config.servicosPersonalizados = Array.isArray(db.config.servicosPersonalizados)
+        ? db.config.servicosPersonalizados
+        : [];
+      const exists = db.config.servicosPersonalizados.some(
+        (t) => normalizeText(t) === normalizeText(label)
+      ) || TERM_SERVICES.some((t) => normalizeText(t) === normalizeText(label));
+      if (!exists) {
+        db.config.servicosPersonalizados.push(label);
+      }
+      result.servicosPersonalizados = db.config.servicosPersonalizados;
+      break;
+    }
+
+    case 'REMOVE_CUSTOM_SERVICE_TAG': {
+      const label = String(p.tag || '').trim();
+      db.config = db.config || { metasDiarias: { PRE_MOLDADOS: 0, MARCENARIA: 0 } };
+      db.config.servicosPersonalizados = (Array.isArray(db.config.servicosPersonalizados)
+        ? db.config.servicosPersonalizados
+        : []).filter((t) => t !== label);
+      result.servicosPersonalizados = db.config.servicosPersonalizados;
       break;
     }
 

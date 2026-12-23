@@ -529,11 +529,14 @@ export function renderSectorProductionView({ db, user, sector, navigate, onMutat
                           return `
                           <div style="padding:8px;background:var(--surface-alt);border-radius:8px;font-size:0.84rem;font-weight:700;">
                             <div class="row-between" style="gap:8px;flex-wrap:wrap;align-items:flex-start;">
-                              <div style="flex:1;min-width:180px;">
-                                <div>${escapeHtml(it.nomeProduto)} — <strong>${formatNumber(it.qtdRestante || it.quantidade)} ${escapeHtml(it.unidade)}</strong> restante(s)</div>
-                                ${it.servico && it.servico !== 'Sem serviço' ? `<div class="text-muted" style="font-size:0.76rem;margin-top:2px;">🔧 ${escapeHtml(it.servico)}</div>` : ''}
-                                ${it.observacao ? `<div class="text-muted" style="font-size:0.76rem;">📝 ${escapeHtml(it.observacao)}</div>` : ''}
-                                ${it.marceneirosNomes?.length ? `<div style="font-size:0.78rem;color:var(--blue);margin-top:2px;">🪚 Marceneiro(s): <strong>${escapeHtml(it.marceneirosNomes.join(', '))}</strong></div>` : ''}
+                              <div style="display:flex;gap:8px;align-items:flex-start;flex:1;min-width:180px;">
+                                ${it.foto ? `<img src="${it.foto}" alt="" style="width:52px;height:52px;object-fit:cover;border-radius:8px;border:1px solid var(--border);flex-shrink:0;" />` : ''}
+                                <div>
+                                  <div>${escapeHtml(it.nomeProduto)} — <strong>${formatNumber(it.qtdRestante || it.quantidade)} ${escapeHtml(it.unidade)}</strong> restante(s)</div>
+                                  ${it.servico && it.servico !== 'Sem serviço' ? `<div class="text-muted" style="font-size:0.76rem;margin-top:2px;">🔧 ${escapeHtml(it.servico)}</div>` : ''}
+                                  ${it.observacao ? `<div class="text-muted" style="font-size:0.76rem;">📝 ${escapeHtml(it.observacao)}</div>` : ''}
+                                  ${it.marceneirosNomes?.length ? `<div style="font-size:0.78rem;color:var(--blue);margin-top:2px;">🪚 Marceneiro(s): <strong>${escapeHtml(it.marceneirosNomes.join(', '))}</strong></div>` : ''}
+                                </div>
                               </div>
                               ${renderStatusPill(stTone, stLabel)}
                             </div>

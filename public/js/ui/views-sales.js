@@ -25,7 +25,9 @@ import {
   openModal,
   closeModal,
   showToast,
-  confirmDangerousAction
+  confirmDangerousAction,
+  compressImageFile,
+  uploadOrKeepPhoto
 } from './components.js';
 
 function copyTextToClipboard(text) {
@@ -79,78 +81,72 @@ export function buildOrderWhatsappText(order) {
   return lines.join('\n');
 }
 
-export function openPrintTermView(termo, onClose) {
-  const existing = document.getElementById('print-term-sheet');
-  if (existing) existing.remove();
-
-  const overlay = document.createElement('div');
-  overlay.id = 'print-term-sheet';
-  overlay.className = 'print-term-overlay';
-  overlay.innerHTML = `
-    <div class="print-term-actions no-print">
-      <button type="button" class="btn btn-primary btn-sm" id="pt-do-print">🖨️ IMPRIMIR / PDF</button>
-      <button type="button" class="btn btn-outline btn-sm" id="pt-close">✕ Fechar</button>
-    </div>
-    <div class="print-term-page">
-      <div class="print-doc-header" style="border-bottom:2px solid #111;padding-bottom:10px;margin-bottom:14px;">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+function buildSingleTermCopyHtml(termo, copyNum, totalCopies) {
+  return `
+    <div class="print-term-copy">
+      <div class="pt-header">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
           <div>
-            <div style="font-size:1.3rem;font-weight:900;color:#0F172A;">SOMADEIRAS — PRÉ-MOLDADOS &amp; MARCENARIA</div>
-            <div style="font-size:1.1rem;font-weight:800;color:#1D4ED8;margin-top:2px;">
+            <div class="pt-brand">SOMADEIRAS — PRÉ-MOLDADOS &amp; MARCENARIA</div>
+            <div class="pt-title">
               TERMO DE PRODUÇÃO • PEDIDO #${escapeHtml(termo.numeroPedido)}
+              ${totalCopies > 1 ? `<span class="pt-via">(${copyNum}ª VIA)</span>` : ''}
             </div>
           </div>
-          <div style="text-align:right;font-size:0.85rem;color:#334155;font-weight:700;">
+          <div class="pt-meta">
             <div>Emissão: ${formatDateBR(termo.data || getLocalDateStr())} ${escapeHtml(termo.hora || getLocalTimeStr())}</div>
             <div>Vendedor: ${escapeHtml(termo.vendedorNome || 'Vendedor')}</div>
           </div>
         </div>
       </div>
 
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:14px;padding:10px;border:1px solid #CBD5E1;border-radius:10px;background:#F8FAFC;">
+      <div class="pt-info-grid">
         <div>
-          <div style="font-size:0.72rem;font-weight:800;color:#64748B;text-transform:uppercase;">Cliente</div>
-          <div style="font-size:1.05rem;font-weight:800;color:#0F172A;">${escapeHtml(termo.cliente)}</div>
+          <div class="pt-lbl">Cliente</div>
+          <div class="pt-val">${escapeHtml(termo.cliente)}</div>
         </div>
         <div>
-          <div style="font-size:0.72rem;font-weight:800;color:#64748B;text-transform:uppercase;">Nº Pedido</div>
-          <div style="font-size:1.05rem;font-weight:800;color:#1D4ED8;">#${escapeHtml(termo.numeroPedido)}</div>
+          <div class="pt-lbl">Nº Pedido</div>
+          <div class="pt-val" style="color:#1D4ED8;">#${escapeHtml(termo.numeroPedido)}</div>
         </div>
         <div>
-          <div style="font-size:0.72rem;font-weight:800;color:#64748B;text-transform:uppercase;">Prazo de Entrega</div>
-          <div style="font-size:1.05rem;font-weight:800;color:#0F172A;">${formatDateBR(termo.prazo)}</div>
+          <div class="pt-lbl">Prazo de Entrega</div>
+          <div class="pt-val">${formatDateBR(termo.prazo)}</div>
         </div>
         ${termo.telefone ? `
           <div>
-            <div style="font-size:0.72rem;font-weight:800;color:#64748B;text-transform:uppercase;">Telefone</div>
-            <div style="font-size:0.95rem;font-weight:700;color:#0F172A;">${escapeHtml(termo.telefone)}</div>
+            <div class="pt-lbl">Telefone</div>
+            <div class="pt-val" style="font-size:0.9em;">${escapeHtml(termo.telefone)}</div>
           </div>
         ` : ''}
       </div>
 
-      <table class="table-print" style="width:100%;border-collapse:collapse;font-size:0.9rem;margin-bottom:14px;">
+      <table class="table-print pt-table">
         <thead>
           <tr style="background:#F1F5F9;">
-            <th style="border:1px solid #94A3B8;padding:8px;text-align:left;">#</th>
-            <th style="border:1px solid #94A3B8;padding:8px;text-align:left;">Produto</th>
-            <th style="border:1px solid #94A3B8;padding:8px;text-align:left;">Setor</th>
-            <th style="border:1px solid #94A3B8;padding:8px;text-align:right;">Qtd</th>
-            <th style="border:1px solid #94A3B8;padding:8px;text-align:left;">Serviço / Observação</th>
+            <th style="width:28px;text-align:left;">#</th>
+            <th style="text-align:left;">Produto</th>
+            <th style="width:90px;text-align:right;">Qtd</th>
+            <th style="text-align:left;">Serviço / Observação</th>
           </tr>
         </thead>
         <tbody>
           ${(termo.itens || []).map((it, i) => `
             <tr>
-              <td style="border:1px solid #CBD5E1;padding:8px;font-weight:700;">${i + 1}</td>
-              <td style="border:1px solid #CBD5E1;padding:8px;font-weight:800;">
-                ${escapeHtml(it.nomeProduto)}
-                ${it.marceneirosNomes?.length ? `<div style="font-size:0.78rem;font-weight:700;color:#475569;">Marceneiro(s): ${escapeHtml(it.marceneirosNomes.join(', '))}</div>` : ''}
+              <td style="font-weight:700;">${i + 1}</td>
+              <td style="font-weight:800;">
+                <div style="display:flex;align-items:center;gap:8px;">
+                  ${it.foto ? `<img src="${it.foto}" alt="" class="pt-item-photo" />` : ''}
+                  <div>
+                    <div>${escapeHtml(it.nomeProduto)}</div>
+                    ${it.marceneirosNomes?.length ? `<div style="font-size:0.8em;font-weight:700;color:#475569;">Marceneiro(s): ${escapeHtml(it.marceneirosNomes.join(', '))}</div>` : ''}
+                  </div>
+                </div>
               </td>
-              <td style="border:1px solid #CBD5E1;padding:8px;">${escapeHtml(SECTOR_SHORT[it.setor] || it.setor)}</td>
-              <td style="border:1px solid #CBD5E1;padding:8px;text-align:right;font-weight:800;">${formatNumber(it.quantidade)} ${escapeHtml(it.unidade || 'UN')}</td>
-              <td style="border:1px solid #CBD5E1;padding:8px;">
+              <td style="text-align:right;font-weight:800;white-space:nowrap;">${formatNumber(it.quantidade)} ${escapeHtml(it.unidade || 'UN')}</td>
+              <td>
                 ${it.servico && it.servico !== 'Sem serviço' ? `<strong>${escapeHtml(it.servico)}</strong>` : '<span style="color:#64748B;">—</span>'}
-                ${it.observacao ? `<div style="font-size:0.82rem;color:#334155;">${escapeHtml(it.observacao)}</div>` : ''}
+                ${it.observacao ? `<div style="font-size:0.84em;color:#334155;">${escapeHtml(it.observacao)}</div>` : ''}
               </td>
             </tr>
           `).join('')}
@@ -158,28 +154,65 @@ export function openPrintTermView(termo, onClose) {
       </table>
 
       ${termo.observacoes ? `
-        <div style="border:1px solid #CBD5E1;border-radius:8px;padding:10px;margin-bottom:16px;">
-          <div style="font-size:0.75rem;font-weight:800;color:#475569;text-transform:uppercase;">Observações Gerais</div>
-          <div style="font-weight:600;margin-top:4px;">${escapeHtml(termo.observacoes)}</div>
+        <div class="pt-obs">
+          <div class="pt-lbl">Observações Gerais</div>
+          <div style="font-weight:600;margin-top:2px;">${escapeHtml(termo.observacoes)}</div>
         </div>
       ` : ''}
 
-      <div class="print-signatures" style="margin-top:44px;display:flex;justify-content:space-between;gap:18px;">
-        <div class="print-signature-box" style="flex:1;text-align:center;">
-          <div style="border-top:1px solid #111;padding-top:6px;font-size:0.82rem;font-weight:700;">Vendedor(a)</div>
-        </div>
-        <div class="print-signature-box" style="flex:1;text-align:center;">
-          <div style="border-top:1px solid #111;padding-top:6px;font-size:0.82rem;font-weight:700;">Produção</div>
-        </div>
-        <div class="print-signature-box" style="flex:1;text-align:center;">
-          <div style="border-top:1px solid #111;padding-top:6px;font-size:0.82rem;font-weight:700;">Conferência / Retirada</div>
-        </div>
+      <div class="print-signatures pt-sigs">
+        <div class="print-signature-box"><div>Vendedor(a)</div></div>
+        <div class="print-signature-box"><div>Produção</div></div>
+        <div class="print-signature-box"><div>Conferência / Retirada</div></div>
       </div>
     </div>
+  `;
+}
+
+export function openPrintTermView(termo, onClose) {
+  const existing = document.getElementById('print-term-sheet');
+  if (existing) existing.remove();
+
+  let copies = 1;
+
+  const overlay = document.createElement('div');
+  overlay.id = 'print-term-sheet';
+  overlay.className = 'print-term-overlay';
+
+  const renderCopies = () => {
+    const pageEl = overlay.querySelector('#pt-page');
+    if (!pageEl) return;
+    pageEl.className = `print-term-page print-term-compact-${copies}`;
+    const parts = [];
+    for (let i = 1; i <= copies; i++) {
+      parts.push(buildSingleTermCopyHtml(termo, i, copies));
+      if (i < copies) {
+        parts.push(`<div class="print-term-cutline"><span>✂</span></div>`);
+      }
+    }
+    pageEl.innerHTML = parts.join('');
+    overlay.querySelectorAll('.pt-copies-btn').forEach((b) => {
+      b.classList.toggle('active', Number(b.dataset.copies) === copies);
+    });
+  };
+
+  overlay.innerHTML = `
+    <div class="print-term-actions no-print">
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-right:auto;">
+        <span style="color:#fff;font-size:0.84rem;font-weight:800;">Vias:</span>
+        <button type="button" class="chip pt-copies-btn active" data-copies="1" style="min-height:34px;padding:4px 12px;">1 via</button>
+        <button type="button" class="chip pt-copies-btn" data-copies="2" style="min-height:34px;padding:4px 12px;">2 vias</button>
+        <button type="button" class="chip pt-copies-btn" data-copies="3" style="min-height:34px;padding:4px 12px;">3 vias</button>
+      </div>
+      <button type="button" class="btn btn-primary btn-sm" id="pt-do-print">🖨️ IMPRIMIR / PDF</button>
+      <button type="button" class="btn btn-outline btn-sm" id="pt-close" style="background:#fff;">✕ Fechar</button>
+    </div>
+    <div id="pt-page" class="print-term-page print-term-compact-1"></div>
   `;
 
   document.body.appendChild(overlay);
   document.body.classList.add('printing-term-active');
+  renderCopies();
 
   const cleanup = () => {
     overlay.remove();
@@ -187,6 +220,12 @@ export function openPrintTermView(termo, onClose) {
     if (onClose) onClose();
   };
 
+  overlay.querySelectorAll('.pt-copies-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      copies = Number(btn.dataset.copies) || 1;
+      renderCopies();
+    });
+  });
   overlay.querySelector('#pt-close')?.addEventListener('click', cleanup);
   overlay.querySelector('#pt-do-print')?.addEventListener('click', () => window.print());
 }
@@ -873,6 +912,12 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
         draftPreloadItem = null;
 
         function drawForm() {
+          const customTags = Array.isArray(db.config?.servicosPersonalizados) ? db.config.servicosPersonalizados : [];
+          const allServiceTags = [
+            ...TERM_SERVICES.map((label) => ({ label, isCustom: false })),
+            ...customTags.map((label) => ({ label, isCustom: true }))
+          ];
+
           bodyEl.innerHTML = `
             <form id="term-form" class="card" style="max-width:760px;margin:0 auto;">
               <h2 style="margin:0 0 12px;font-size:1.18rem;font-weight:800;">
@@ -916,7 +961,7 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                         <option value="">— Escolher produto cadastrado ou digitar abaixo —</option>
                         ${activeProducts.map((p) => `
                           <option value="${p.id}" ${it.produtoId === p.id ? 'selected' : ''}>
-                            ${escapeHtml(p.nome)} (${escapeHtml(SECTOR_SHORT[p.setor])} • ${escapeHtml(p.unidade)})
+                            ${escapeHtml(p.nome)} (${escapeHtml(p.unidade)})
                           </option>
                         `).join('')}
                       </select>
@@ -927,14 +972,7 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                       <input type="text" class="input trm-it-nome" data-idx="${idx}" required value="${escapeHtml(it.nomeProduto)}" placeholder="Ex: PORTA MODELO H 80X2,10" />
                     </div>
 
-                    <div style="display:grid;grid-template-columns:1.2fr 0.8fr 0.8fr;gap:8px;">
-                      <div class="field" style="margin-bottom:8px;">
-                        <label>Setor</label>
-                        <select class="select trm-it-setor" data-idx="${idx}">
-                          <option value="${SECTORS.MARCENARIA}" ${it.setor === SECTORS.MARCENARIA ? 'selected' : ''}>🪵 Marcenaria</option>
-                          <option value="${SECTORS.PRE_MOLDADOS}" ${it.setor === SECTORS.PRE_MOLDADOS ? 'selected' : ''}>🧱 Pré-Moldados</option>
-                        </select>
-                      </div>
+                    <div class="grid-2">
                       <div class="field" style="margin-bottom:8px;">
                         <label>Qtd *</label>
                         <input type="number" min="0.01" step="any" class="input trm-it-qty" data-idx="${idx}" required value="${it.quantidade}" />
@@ -948,15 +986,33 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                     </div>
 
                     <div class="field" style="margin-bottom:8px;">
-                      <label>Serviço (opcional)</label>
+                      <label>Foto do Produto (opcional)</label>
+                      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                        ${it.foto ? `<img src="${it.foto}" alt="" style="width:68px;height:68px;object-fit:cover;border-radius:10px;border:1px solid var(--border);background:#fff;" />` : ''}
+                        <label class="btn btn-outline btn-sm" style="cursor:pointer;">
+                          📷 ${it.foto ? 'Trocar foto' : 'Inserir foto'}
+                          <input type="file" accept="image/*" capture="environment" class="trm-it-photo" data-idx="${idx}" style="display:none;" />
+                        </label>
+                        ${it.foto ? `<button type="button" class="btn btn-outline btn-sm trm-rm-photo" data-idx="${idx}" style="color:var(--red);border-color:#FCA5A5;">Remover foto</button>` : ''}
+                      </div>
+                    </div>
+
+                    <div class="field" style="margin-bottom:8px;">
+                      <label>Serviço (opcional) — toque para selecionar ou salve sua tag personalizada</label>
                       <div class="chip-row" style="margin-bottom:6px;">
-                        ${TERM_SERVICES.map((srv) => `
-                          <button type="button" class="chip trm-srv-chip ${it.servico === srv ? 'active' : ''}" data-idx="${idx}" data-srv="${escapeHtml(srv)}" style="min-height:32px;padding:4px 10px;font-size:0.78rem;">
-                            ${escapeHtml(srv)}
-                          </button>
+                        ${allServiceTags.map(({ label, isCustom }) => `
+                          <span style="display:inline-flex;align-items:center;gap:2px;">
+                            <button type="button" class="chip trm-srv-chip ${it.servico === label ? 'active' : ''}" data-idx="${idx}" data-srv="${escapeHtml(label)}" style="min-height:32px;padding:4px 10px;font-size:0.78rem;">
+                              ${escapeHtml(label)}
+                            </button>
+                            ${isCustom ? `<button type="button" class="btn btn-outline btn-sm trm-del-srv-tag" data-tag="${escapeHtml(label)}" title="Excluir tag" style="min-height:26px;padding:0 6px;font-size:0.72rem;border-radius:999px;color:var(--red);border-color:#FCA5A5;">×</button>` : ''}
+                          </span>
                         `).join('')}
                       </div>
-                      <input type="text" class="input trm-it-srv" data-idx="${idx}" value="${escapeHtml(it.servico)}" placeholder="Ex: Instalação + Verniz (se tiver)" />
+                      <div style="display:flex;gap:8px;align-items:stretch;">
+                        <input type="text" class="input trm-it-srv" data-idx="${idx}" value="${escapeHtml(it.servico)}" placeholder="Ex: Instalação + Verniz (se tiver)" style="flex:1;" />
+                        <button type="button" class="btn btn-soft-blue btn-sm trm-add-srv-tag" data-idx="${idx}" style="white-space:nowrap;">+ Salvar tag</button>
+                      </div>
                     </div>
 
                     <div class="field" style="margin-bottom:0;">
@@ -1003,6 +1059,7 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                 draftItems[idx].nomeProduto = p.nome;
                 draftItems[idx].setor = p.setor;
                 draftItems[idx].unidade = p.unidade || 'UN';
+                if (!draftItems[idx].foto && p.foto) draftItems[idx].foto = p.foto;
               } else {
                 draftItems[idx].produtoId = null;
               }
@@ -1013,14 +1070,6 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
           bodyEl.querySelectorAll('.trm-it-nome').forEach((el) => {
             el.addEventListener('input', () => {
               draftItems[Number(el.dataset.idx)].nomeProduto = el.value;
-            });
-          });
-
-          bodyEl.querySelectorAll('.trm-it-setor').forEach((el) => {
-            el.addEventListener('change', () => {
-              syncHeaderFields();
-              draftItems[Number(el.dataset.idx)].setor = el.value;
-              drawForm();
             });
           });
 
@@ -1036,6 +1085,31 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
             });
           });
 
+          bodyEl.querySelectorAll('.trm-it-photo').forEach((inp) => {
+            inp.addEventListener('change', async (e) => {
+              const f = e.target.files?.[0];
+              if (!f) return;
+              syncHeaderFields();
+              const idx = Number(inp.dataset.idx);
+              try {
+                const compressed = await compressImageFile(f, 640);
+                const uploaded = await uploadOrKeepPhoto(compressed, 'termo');
+                draftItems[idx].foto = uploaded;
+                drawForm();
+              } catch {
+                showToast('Não foi possível processar a foto.', 'error');
+              }
+            });
+          });
+
+          bodyEl.querySelectorAll('.trm-rm-photo').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              syncHeaderFields();
+              draftItems[Number(btn.dataset.idx)].foto = '';
+              drawForm();
+            });
+          });
+
           bodyEl.querySelectorAll('.trm-it-srv').forEach((el) => {
             el.addEventListener('input', () => {
               draftItems[Number(el.dataset.idx)].servico = el.value;
@@ -1048,6 +1122,33 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
               const idx = Number(btn.dataset.idx);
               draftItems[idx].servico = btn.dataset.srv;
               drawForm();
+            });
+          });
+
+          bodyEl.querySelectorAll('.trm-add-srv-tag').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+              syncHeaderFields();
+              const idx = Number(btn.dataset.idx);
+              const val = String(draftItems[idx].servico || '').trim();
+              if (!val) {
+                showToast('Digite o nome do serviço antes de salvar como tag.', 'warning');
+                return;
+              }
+              const res = await onMutate('SAVE_CUSTOM_SERVICE_TAG', { tag: val });
+              if (res.ok) {
+                showToast(`🏷️ Tag "${val}" salva!`);
+              } else {
+                showToast(res.error || 'Erro ao salvar tag', 'error');
+              }
+            });
+          });
+
+          bodyEl.querySelectorAll('.trm-del-srv-tag').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+              syncHeaderFields();
+              const tag = btn.dataset.tag;
+              const res = await onMutate('REMOVE_CUSTOM_SERVICE_TAG', { tag });
+              if (res.ok) showToast(`Tag "${tag}" removida.`);
             });
           });
 
