@@ -1,6 +1,6 @@
 import { createInitialDatabase } from './seed.js';
 import { applySyncOp, purgeDemoData } from './logic.js';
-import { generateId, hashPassword, verifyPassword } from './utils.js';
+import { generateId, getLocalDateStr, getLocalTimeStr, hashPassword, verifyPassword } from './utils.js';
 
 const IDB_NAME = 'controle_producao_somadeiras';
 const IDB_VERSION = 1;
@@ -245,13 +245,20 @@ export function verifyOfflineAuth(db, username, plainPassword) {
  * Executa uma mutação localmente de imediato (offline-first) e enfileira para sincronização.
  */
 export async function mutateAndQueue(currentState, type, payload, actor) {
+  const now = new Date();
+  const stampedPayload = {
+    ...(payload || {}),
+    data: payload?.data || getLocalDateStr(now),
+    hora: payload?.hora || getLocalTimeStr(now)
+  };
+
   const op = {
     opId: generateId('op'),
     type,
-    payload,
+    payload: stampedPayload,
     actorId: actor?.id || 'usr_admin',
     actorName: actor?.nome || 'Sistema',
-    createdAt: new Date().toISOString()
+    createdAt: now.toISOString()
   };
 
   const result = applySyncOp(currentState, op);

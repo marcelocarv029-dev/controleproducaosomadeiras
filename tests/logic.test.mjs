@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events';
 import { Writable } from 'node:stream';
 
 import { createInitialDatabase } from '../public/js/seed.js';
-import { getLocalDateStr, hashPassword, verifyPassword } from '../public/js/utils.js';
+import { getLocalDateStr, getLocalTimeStr, addDays, getMonthBounds, hashPassword, verifyPassword } from '../public/js/utils.js';
 import {
   SECTORS,
   ROLES,
@@ -1013,4 +1013,14 @@ test('Etapas de quebra, Ranking de quebras, Metas diárias e Upload de foto para
   );
   assert.equal(uploaded.storage, 'supabase');
   assert.ok(uploaded.url.startsWith('https://demo.supabase.co/storage/v1/object/public/product-photos/'));
+});
+
+test('Fuso horário de Brasília (America/Sao_Paulo) evita virada de dia antecipada na Vercel UTC', () => {
+  const lateNightUtc = new Date('2026-12-23T02:20:08.527Z'); // 22/12/2026 23:20 BRT
+  assert.equal(getLocalDateStr(lateNightUtc), '2026-12-22');
+  assert.equal(getLocalTimeStr(lateNightUtc), '23:20');
+  assert.equal(addDays('2026-12-22', -6), '2026-12-16');
+  const bounds = getMonthBounds(lateNightUtc, 0);
+  assert.equal(bounds.start, '2026-12-01');
+  assert.equal(bounds.end, '2026-12-31');
 });

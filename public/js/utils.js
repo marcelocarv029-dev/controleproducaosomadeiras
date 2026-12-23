@@ -10,17 +10,49 @@ export function generateId(prefix = 'id') {
   return `${prefix}_${Date.now().toString(36)}_${rand}`;
 }
 
+const DEFAULT_TIMEZONE = 'America/Sao_Paulo';
+
+function getBrazilDateParts(date = new Date()) {
+  try {
+    const fmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone: DEFAULT_TIMEZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23'
+    });
+    const parts = {};
+    for (const part of fmt.formatToParts(date)) {
+      if (part.type !== 'literal') parts[part.type] = part.value;
+    }
+    return {
+      year: parts.year,
+      month: parts.month,
+      day: parts.day,
+      hour: parts.hour === '24' ? '00' : parts.hour,
+      minute: parts.minute
+    };
+  } catch {
+    return {
+      year: String(date.getFullYear()),
+      month: String(date.getMonth() + 1).padStart(2, '0'),
+      day: String(date.getDate()).padStart(2, '0'),
+      hour: String(date.getHours()).padStart(2, '0'),
+      minute: String(date.getMinutes()).padStart(2, '0')
+    };
+  }
+}
+
 export function getLocalDateStr(date = new Date()) {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  const p = getBrazilDateParts(date);
+  return `${p.year}-${p.month}-${p.day}`;
 }
 
 export function getLocalTimeStr(date = new Date()) {
-  const h = String(date.getHours()).padStart(2, '0');
-  const min = String(date.getMinutes()).padStart(2, '0');
-  return `${h}:${min}`;
+  const p = getBrazilDateParts(date);
+  return `${p.hour}:${p.minute}`;
 }
 
 export function formatDateBR(isoDate) {
@@ -39,17 +71,19 @@ export function formatShortDateBR(isoDate) {
 
 export function addDays(isoDate, days) {
   const [y, m, d] = isoDate.split('-').map(Number);
-  const dt = new Date(y, m - 1, d);
-  dt.setDate(dt.getDate() + days);
-  return getLocalDateStr(dt);
+  const dt = new Date(Date.UTC(y, m - 1, d + days, 12, 0, 0));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
 }
 
 export function getMonthBounds(date = new Date(), offsetMonths = 0) {
-  const start = new Date(date.getFullYear(), date.getMonth() + offsetMonths, 1);
-  const end = new Date(date.getFullYear(), date.getMonth() + offsetMonths + 1, 0);
+  const p = getBrazilDateParts(date);
+  const y = Number(p.year);
+  const m = Number(p.month);
+  const startDt = new Date(Date.UTC(y, m - 1 + offsetMonths, 1, 12, 0, 0));
+  const endDt = new Date(Date.UTC(y, m + offsetMonths, 0, 12, 0, 0));
   return {
-    start: getLocalDateStr(start),
-    end: getLocalDateStr(end)
+    start: `${startDt.getUTCFullYear()}-${String(startDt.getUTCMonth() + 1).padStart(2, '0')}-${String(startDt.getUTCDate()).padStart(2, '0')}`,
+    end: `${endDt.getUTCFullYear()}-${String(endDt.getUTCMonth() + 1).padStart(2, '0')}-${String(endDt.getUTCDate()).padStart(2, '0')}`
   };
 }
 
