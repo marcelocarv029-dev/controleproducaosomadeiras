@@ -1,4 +1,4 @@
-const CACHE_NAME = 'controle-producao-v8';
+const CACHE_NAME = 'controle-producao-v9';
 
 const APP_SHELL = [
   '/',
@@ -54,19 +54,16 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Network-first para HTML/JS/CSS: sempre busca a versão mais nova online e cai no cache se offline
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      const fetchPromise = fetch(event.request)
-        .then((networkRes) => {
-          if (networkRes && networkRes.status === 200 && url.origin === self.location.origin) {
-            const copy = networkRes.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-          }
-          return networkRes;
-        })
-        .catch(() => cached);
-
-      return cached || fetchPromise;
-    })
+    fetch(event.request)
+      .then((networkRes) => {
+        if (networkRes && networkRes.status === 200 && url.origin === self.location.origin) {
+          const copy = networkRes.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
+        return networkRes;
+      })
+      .catch(() => caches.match(event.request))
   );
 });
