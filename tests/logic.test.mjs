@@ -1156,3 +1156,67 @@ test('Termo de Produção e múltiplos marceneiros: AGUARDANDO -> PRODUZINDO -> 
   assert.equal(cancelRes.ok, true);
   assert.equal(db.termosProducao[0].status, 'CANCELADO');
 });
+
+test('Marceneiro atualiza status e seleciona marceneiros direto no item do Termo', () => {
+  const db = createTestDatabase();
+  db.usuarios.push(
+    { id: 'usr_mar_2', nome: 'João Marceneiro', usuario: 'joao', perfil: ROLES.PRODUCAO, setor: SECTORS.MARCENARIA, ativo: true }
+  );
+
+  const trmRes = applySyncOp(db, {
+    opId: 'op_trm_mar_1',
+    type: 'SAVE_PRODUCTION_TERM',
+    actorId: 'usr_admin',
+    payload: {
+      cliente: 'MARIA',
+      numeroPedido: '116585',
+      prazo: '2026-12-31',
+      itens: [
+        {
+          produtoId: null,
+          nomeProduto: 'PORTA TIMBORANA FRIZADA 0,80X2,10',
+          setor: SECTORS.MARCENARIA,
+          quantidade: 1,
+          unidade: 'UN'
+        }
+      ]
+    }
+  });
+  assert.equal(trmRes.ok, true);
+  const itemId = trmRes.termo.itens[0].id;
+
+  // Marceneiro seleciona quem fez + marca EM PRODUÇÃO
+  const upd1 = applySyncOp(db, {
+    opId: 'op_upd_ti_1',
+    type: 'UPDATE_TERM_ITEM_PROGRESS',
+    actorId: 'usr_mar',
+    payload: {
+      termoId: trmRes.termo.id,
+      itemId,
+      manualStatus: 'PRODUZINDO',
+      marceneiroIds: ['usr_mar', 'usr_mar_2']
+    }
+  });
+  assert.equal(upd1.ok, true);
+
+  let ord = computeSalesOrders(db).find((o) => o.numeroPedido === '116585');
+  assert.equal(ord.orderStatus, 'PRODUZINDO');
+  assert.deepEqual(ord.marceneiros.sort(), ['João Marceneiro', 'Produção Marcenaria']);
+
+  // Marceneiro marca PRONTO
+  const upd2 = applySyncOp(db, {
+    opId: 'op_upd_ti_2',
+    type: 'UPDATE_TERM_ITEM_PROGRESS',
+    actorId: 'usr_mar',
+    payload: {
+      termoId: trmRes.termo.id,
+      itemId,
+      manualStatus: 'PRONTO'
+    }
+  });
+  assert.equal(upd2.ok, true);
+
+  ord = computeSalesOrders(db).find((o) => o.numeroPedido === '116585');
+  assert.equal(ord.orderStatus, 'PRONTO');
+  assert.ok(db.notificacoes.some((n) => n.tipo === 'PEDIDO_PRONTO' && n.refId === '116585'));
+});

@@ -522,25 +522,67 @@ export function renderSectorProductionView({ db, user, sector, navigate, onMutat
                           ${o.atrasado ? '🔴 ATRASADO • ' : ''}Prazo ${formatDateBR(o.prazo)}
                         </span>
                       </div>
-                      <div class="stack" style="gap:6px;">
-                        ${setorItens.map((it) => `
-                          <div class="row-between" style="font-size:0.84rem;font-weight:700;gap:8px;flex-wrap:wrap;">
-                            <div>
-                              ${escapeHtml(it.nomeProduto)} — <strong>${formatNumber(it.qtdRestante || it.quantidade)} ${escapeHtml(it.unidade)}</strong> restante(s)
-                              ${it.servico && it.servico !== 'Sem serviço' ? `<div class="text-muted" style="font-size:0.76rem;">🔧 ${escapeHtml(it.servico)}</div>` : ''}
-                              ${it.marceneirosNomes?.length ? `<div class="text-muted" style="font-size:0.76rem;">🪚 ${escapeHtml(it.marceneirosNomes.join(', '))}</div>` : ''}
+                      <div class="stack" style="gap:8px;">
+                        ${setorItens.map((it) => {
+                          const stTone = it.itemStatus === 'PRONTO' ? 'blue' : it.itemStatus === 'PRODUZINDO' ? 'orange' : 'amber';
+                          const stLabel = it.itemStatus === 'PRONTO' ? '🔵 PRONTO' : it.itemStatus === 'PRODUZINDO' ? '🟠 EM PRODUÇÃO' : '🟡 AGUARDANDO';
+                          return `
+                          <div style="padding:8px;background:var(--surface-alt);border-radius:8px;font-size:0.84rem;font-weight:700;">
+                            <div class="row-between" style="gap:8px;flex-wrap:wrap;align-items:flex-start;">
+                              <div style="flex:1;min-width:180px;">
+                                <div>${escapeHtml(it.nomeProduto)} — <strong>${formatNumber(it.qtdRestante || it.quantidade)} ${escapeHtml(it.unidade)}</strong> restante(s)</div>
+                                ${it.servico && it.servico !== 'Sem serviço' ? `<div class="text-muted" style="font-size:0.76rem;margin-top:2px;">🔧 ${escapeHtml(it.servico)}</div>` : ''}
+                                ${it.observacao ? `<div class="text-muted" style="font-size:0.76rem;">📝 ${escapeHtml(it.observacao)}</div>` : ''}
+                                ${it.marceneirosNomes?.length ? `<div style="font-size:0.78rem;color:var(--blue);margin-top:2px;">🪚 Marceneiro(s): <strong>${escapeHtml(it.marceneirosNomes.join(', '))}</strong></div>` : ''}
+                              </div>
+                              ${renderStatusPill(stTone, stLabel)}
                             </div>
-                            ${canProduce && it.produtoId ? `
-                              <button type="button" class="btn btn-primary btn-sm btn-launch-term-item"
-                                data-prod="${escapeHtml(it.produtoId)}"
-                                data-pedido="${escapeHtml(o.numeroPedido)}"
-                                data-qty="${it.qtdRestante || it.quantidade}"
-                                data-mids="${escapeHtml((it.marceneiroIds || []).join(','))}">
-                                Lançar
-                              </button>
-                            ` : ''}
+
+                            ${isMarcenaria && canProduce ? `
+                              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+                                <button type="button" class="btn ${it.itemStatus === 'PRODUZINDO' ? 'btn-warning' : 'btn-soft-amber'} btn-sm btn-term-status"
+                                  data-termo="${escapeHtml(o.termo.id)}"
+                                  data-item="${escapeHtml(it.id)}"
+                                  data-status="PRODUZINDO">
+                                  🟠 Em Produção
+                                </button>
+                                <button type="button" class="btn btn-success btn-sm btn-term-status"
+                                  data-termo="${escapeHtml(o.termo.id)}"
+                                  data-item="${escapeHtml(it.id)}"
+                                  data-status="PRONTO">
+                                  🔵 Pronto
+                                </button>
+                                <button type="button" class="btn btn-outline btn-sm btn-term-marc"
+                                  data-termo="${escapeHtml(o.termo.id)}"
+                                  data-item="${escapeHtml(it.id)}"
+                                  data-nome="${escapeHtml(it.nomeProduto)}"
+                                  data-mids="${escapeHtml((it.marceneiroIds || []).join(','))}">
+                                  🪚 Marceneiro(s)
+                                </button>
+                                ${it.produtoId ? `
+                                  <button type="button" class="btn btn-primary btn-sm btn-launch-term-item"
+                                    data-prod="${escapeHtml(it.produtoId)}"
+                                    data-pedido="${escapeHtml(o.numeroPedido)}"
+                                    data-qty="${it.qtdRestante || it.quantidade}"
+                                    data-mids="${escapeHtml((it.marceneiroIds || []).join(','))}">
+                                    Lançar
+                                  </button>
+                                ` : ''}
+                              </div>
+                            ` : (canProduce && it.produtoId ? `
+                              <div style="margin-top:8px;text-align:right;">
+                                <button type="button" class="btn btn-primary btn-sm btn-launch-term-item"
+                                  data-prod="${escapeHtml(it.produtoId)}"
+                                  data-pedido="${escapeHtml(o.numeroPedido)}"
+                                  data-qty="${it.qtdRestante || it.quantidade}"
+                                  data-mids="${escapeHtml((it.marceneiroIds || []).join(','))}">
+                                  Lançar
+                                </button>
+                              </div>
+                            ` : '')}
                           </div>
-                        `).join('')}
+                        `;
+                        }).join('')}
                       </div>
                     </div>
                   `;
@@ -568,6 +610,91 @@ export function renderSectorProductionView({ db, user, sector, navigate, onMutat
       document.getElementById('btn-new-unreg-prod')?.addEventListener('click', () => {
         openNewUnregisteredProductModal({ db, sector, onMutate });
       });
+      document.querySelectorAll('.btn-term-status').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const nextStatus = btn.dataset.status;
+          const res = await onMutate('UPDATE_TERM_ITEM_PROGRESS', {
+            termoId: btn.dataset.termo,
+            itemId: btn.dataset.item,
+            manualStatus: nextStatus
+          });
+          if (res.ok) {
+            showToast(nextStatus === 'PRONTO' ? '🔵 Item marcado como PRONTO!' : '🟠 Item marcado como EM PRODUÇÃO!');
+          } else {
+            showToast(res.error || 'Erro ao atualizar status', 'error');
+          }
+        });
+      });
+
+      document.querySelectorAll('.btn-term-marc').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const termoId = btn.dataset.termo;
+          const itemId = btn.dataset.item;
+          const nomeItem = btn.dataset.nome || 'Item';
+          const marcList = getMarceneirosList(db);
+          let selectedIds = btn.dataset.mids ? btn.dataset.mids.split(',').filter(Boolean) : [];
+
+          if (marcList.length === 0) {
+            showToast('Nenhum marceneiro cadastrado no sistema.', 'warning');
+            return;
+          }
+
+          openModal({
+            title: `🪚 Marceneiro(s): ${nomeItem}`,
+            bodyHtml: `
+              <p class="text-muted" style="margin-top:0;font-size:0.88rem;font-weight:600;">
+                Selecione quem fez o serviço (pode marcar mais de um):
+              </p>
+              <div class="chip-row" id="tm-marc-chips" style="margin-bottom:16px;">
+                ${marcList.map((m) => {
+                  const active = selectedIds.includes(m.id);
+                  return `
+                    <button type="button" class="chip ${active ? 'active' : ''}" data-mid="${m.id}" style="min-height:40px;padding:8px 14px;">
+                      ${active ? '✓ ' : ''}🪚 ${escapeHtml(m.nome)}
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+              <button type="button" class="btn btn-success btn-block btn-lg" id="tm-save-marc">
+                💾 SALVAR MARCENEIRO(S)
+              </button>
+            `,
+            onMount: () => {
+              document.querySelectorAll('#tm-marc-chips .chip').forEach((chip) => {
+                chip.addEventListener('click', () => {
+                  const mid = chip.dataset.mid;
+                  if (selectedIds.includes(mid)) {
+                    selectedIds = selectedIds.filter((id) => id !== mid);
+                    chip.classList.remove('active');
+                    chip.textContent = chip.textContent.replace(/^✓\s*/, '');
+                  } else {
+                    selectedIds.push(mid);
+                    chip.classList.add('active');
+                    if (!chip.textContent.trim().startsWith('✓')) {
+                      chip.textContent = `✓ ${chip.textContent.trim()}`;
+                    }
+                  }
+                });
+              });
+
+              document.getElementById('tm-save-marc')?.addEventListener('click', async () => {
+                const res = await onMutate('UPDATE_TERM_ITEM_PROGRESS', {
+                  termoId,
+                  itemId,
+                  marceneiroIds: selectedIds
+                });
+                if (res.ok) {
+                  closeModal();
+                  showToast('✅ Marceneiro(s) atualizado(s)!');
+                } else {
+                  showToast(res.error || 'Erro ao salvar marceneiros', 'error');
+                }
+              });
+            }
+          });
+        });
+      });
+
       document.querySelectorAll('.btn-launch-term-item').forEach((btn) => {
         btn.addEventListener('click', () => {
           navigate('registrar-producao', {
