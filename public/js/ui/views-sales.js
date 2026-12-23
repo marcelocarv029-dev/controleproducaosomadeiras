@@ -950,22 +950,6 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                       <input type="text" class="input trm-it-srv" data-idx="${idx}" value="${escapeHtml(it.servico)}" placeholder="Ex: Instalação + Verniz (se tiver)" />
                     </div>
 
-                    ${it.setor === SECTORS.MARCENARIA && marceneiros.length > 0 ? `
-                      <div class="field" style="margin-bottom:8px;">
-                        <label>Marceneiro(s) responsável(is) — pode selecionar mais de um</label>
-                        <div class="chip-row" style="margin-bottom:0;">
-                          ${marceneiros.map((m) => {
-                            const selected = (it.marceneiroIds || []).includes(m.id);
-                            return `
-                              <button type="button" class="chip trm-marc-chip ${selected ? 'active' : ''}" data-idx="${idx}" data-mid="${m.id}" style="min-height:34px;padding:5px 10px;font-size:0.8rem;">
-                                ${selected ? '✓ ' : ''}🪚 ${escapeHtml(m.nome)}
-                              </button>
-                            `;
-                          }).join('')}
-                        </div>
-                      </div>
-                    ` : ''}
-
                     <div class="field" style="margin-bottom:0;">
                       <label>Medida / Observação do item (opcional)</label>
                       <input type="text" class="input trm-it-obs" data-idx="${idx}" value="${escapeHtml(it.observacao)}" placeholder="Ex: Dobradiça esquerda, fechadura tetra" />
@@ -1054,21 +1038,6 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
               syncHeaderFields();
               const idx = Number(btn.dataset.idx);
               draftItems[idx].servico = btn.dataset.srv;
-              drawForm();
-            });
-          });
-
-          bodyEl.querySelectorAll('.trm-marc-chip').forEach((btn) => {
-            btn.addEventListener('click', () => {
-              syncHeaderFields();
-              const idx = Number(btn.dataset.idx);
-              const mid = btn.dataset.mid;
-              const arr = draftItems[idx].marceneiroIds || [];
-              if (arr.includes(mid)) {
-                draftItems[idx].marceneiroIds = arr.filter((x) => x !== mid);
-              } else {
-                draftItems[idx].marceneiroIds = [...arr, mid];
-              }
               drawForm();
             });
           });
