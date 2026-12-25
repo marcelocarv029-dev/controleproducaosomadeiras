@@ -10,7 +10,7 @@ import {
   canUndoEntry,
   getRecordProduct
 } from '../logic.js';
-import { renderStatusPill, showToast, confirmDangerousAction, openCorrectionModal } from './components.js';
+import { renderStatusPill, showToast, confirmDangerousAction, productPhotoSrc, openCorrectionModal } from './components.js';
 
 export function renderConferenceView({ db, user, onMutate }) {
   const prodMap = new Map(db.produtos.map((p) => [p.id, p]));
@@ -40,7 +40,7 @@ export function renderConferenceView({ db, user, onMutate }) {
     return `
       <div class="board-card" data-conf-card="${rec.id}" style="${rec.produtoNaoCadastrado ? 'border-color:#F59E0B;' : ''}">
         <div style="display:flex;gap:12px;align-items:center;">
-          <img src="${prod?.foto || ''}" alt="${escapeHtml(prod?.nome || '')}" style="width:94px;height:94px;object-fit:contain;border-radius:12px;border:1px solid var(--border);background:var(--surface-alt);flex-shrink:0;" />
+          <img src="${productPhotoSrc(prod?.foto)}" alt="${escapeHtml(prod?.nome || '')}" style="width:94px;height:94px;object-fit:contain;border-radius:12px;border:1px solid var(--border);background:var(--surface-alt);flex-shrink:0;" />
           <div style="flex:1;min-width:0;">
             <div style="font-size:0.78rem;font-weight:800;color:var(--text-muted);">${SECTOR_LABELS[rec.setor]}</div>
             <h3 class="board-card-title">${escapeHtml(prod?.nome || 'Produto')}</h3>
@@ -349,7 +349,7 @@ export function renderEntriesHistoryView({ db, user, onMutate }) {
           return `
             <div class="board-card">
               <div style="display:flex;gap:12px;align-items:center;">
-                <img src="${prod?.foto || ''}" alt="" style="width:86px;height:86px;object-fit:contain;border-radius:10px;border:1px solid var(--border);background:var(--surface-alt);flex-shrink:0;" />
+                <img src="${productPhotoSrc(prod?.foto)}" alt="" style="width:86px;height:86px;object-fit:contain;border-radius:10px;border:1px solid var(--border);background:var(--surface-alt);flex-shrink:0;" />
                 <div style="flex:1;min-width:0;">
                   <div class="fw-800" style="font-size:1.05rem;">${escapeHtml(prod?.nome || 'Produto')}</div>
                   <div style="font-size:1.25rem;font-weight:800;color:var(--text);margin:2px 0;">

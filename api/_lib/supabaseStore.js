@@ -1,15 +1,96 @@
+import crypto from 'node:crypto';
 import { createInitialDatabase } from '../../public/js/seed.js';
 import {
   applySyncOp,
   purgeDemoData,
   authenticateUser,
   sanitizeUserForClient,
-  sanitizeStateForClient
+  sanitizeStateForClient,
+  mergeUserSecretsOnRestore,
+  canUserExecuteSyncOp
 } from '../../public/js/logic.js';
 
-export { authenticateUser, sanitizeUserForClient, sanitizeStateForClient };
+export {
+  authenticateUser,
+  sanitizeUserForClient,
+  sanitizeStateForClient,
+  mergeUserSecretsOnRestore,
+  canUserExecuteSyncOp
+};
 
 const STATE_ID = 'main';
+const FALLBACK_LOCAL_SECRET = crypto.randomBytes(32).toString('hex');
+
+function getSessionSecret(env = process.env) {
+  return String(
+    env.SESSION_SECRET ||
+    env.SUPABASE_SERVICE_ROLE_KEY ||
+    env.SUPABASE_SECRET_KEY ||
+    FALLBACK_LOCAL_SECRET
+  );
+}
+
+export function issueSessionToken(user, env = process.env, ttlSeconds = 60 * 60 * 24 * 30) {
+  const payload = {
+    uid: user.id,
+    usr: user.usuario,
+    perfil: user.perfil,
+    setor: user.setor || 'AMBOS',
+    exp: Math.floor(Date.now() / 1000) + ttlSeconds
+  };
+  const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', getSessionSecret(env)).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+
+export function verifySessionToken(token, env = process.env) {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [body, sig] = parts;
+  const expected = crypto.createHmac('sha256', getSessionSecret(env)).update(body).digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    if (!payload?.uid || !payload?.exp || payload.exp < Math.floor(Date.now() / 1000)) {
+      return null;
+    }
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+export function extractTokenFromRequest(req) {
+  const auth = req.headers?.authorization || req.headers?.Authorization || '';
+  if (typeof auth === 'string' && auth.startsWith('Bearer ')) {
+    return auth.slice(7).trim();
+  }
+  const cookieHeader = req.headers?.cookie || req.headers?.Cookie || '';
+  if (typeof cookieHeader === 'string' && cookieHeader.includes('cp_session=')) {
+    const match = cookieHeader.match(/(?:^|;\s*)cp_session=([^;]+)/);
+    if (match) return decodeURIComponent(match[1]);
+  }
+  return '';
+}
+
+export function getAuthenticatedSession(req, env = process.env) {
+  const token = extractTokenFromRequest(req);
+  if (!token) return null;
+  return verifySessionToken(token, env);
+}
+
+export function buildSessionCookie(token) {
+  return `cp_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 60 * 24 * 30}`;
+}
+
+export function clearSessionCookie() {
+  return 'cp_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0';
+}
 
 export function getSupabaseConfig(env = process.env) {
   const url = String(env.SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL || '').replace(/\/+$/, '');
@@ -199,7 +280,7 @@ export async function uploadPhotoToSupabaseStorage(dataUrl, prefix = 'prod', fet
   }
 }
 
-async function mirrorNormalizedTables(state, fetchImpl = globalThis.fetch, env = process.env) {
+async function mirrorNormalizedTables(state, deletedInfo = null, fetchImpl = globalThis.fetch, env = process.env) {
   const { url, key, configured } = getSupabaseConfig(env);
   if (!configured || env.SUPABASE_SKIP_MIRROR === 'true') return;
 
@@ -240,23 +321,41 @@ async function mirrorNormalizedTables(state, fetchImpl = globalThis.fetch, env =
     ops.push(fetchImpl(`${url}/rest/v1/cp_saidas`, { method: 'POST', headers, body: JSON.stringify(rows) }));
   }
 
+  const delHeaders = sbHeaders(key);
+  for (const prodId of deletedInfo?.producaoIds || []) {
+    ops.push(fetchImpl(`${url}/rest/v1/cp_producoes?id=eq.${encodeURIComponent(prodId)}`, { method: 'DELETE', headers: delHeaders }));
+  }
+  for (const saidaId of deletedInfo?.saidaIds || []) {
+    ops.push(fetchImpl(`${url}/rest/v1/cp_saidas?id=eq.${encodeURIComponent(saidaId)}`, { method: 'DELETE', headers: delHeaders }));
+  }
+
   if (ops.length > 0) {
     await Promise.allSettled(ops);
   }
 }
 
-export async function syncOpsWithSupabase(ops, fetchImpl = globalThis.fetch, env = process.env) {
+export async function syncOpsWithSupabase(ops, fetchImpl = globalThis.fetch, env = process.env, authUser = null) {
   const maxAttempts = 4;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const { state, version } = await loadSupabaseState(fetchImpl, env);
+    const liveUser = authUser ? (state.usuarios || []).find((u) => u.id === authUser.uid) : null;
     const results = [];
+    const deletedInfo = { producaoIds: [], saidaIds: [] };
     let changed = false;
 
     for (const op of ops) {
+      if (authUser) {
+        if (!liveUser || liveUser.ativo === false || !canUserExecuteSyncOp(liveUser, op?.type)) {
+          results.push({ opId: op?.opId, ok: false, error: 'Sem permissão para executar esta operação.' });
+          continue;
+        }
+      }
       const r = applySyncOp(state, op);
       results.push({ opId: op?.opId, ...r });
       if (r.ok && !r.duplicate) {
         changed = true;
+        if (op?.type === 'DELETE_PRODUCTION' && r.deletedId) deletedInfo.producaoIds.push(r.deletedId);
+        if (op?.type === 'DELETE_STOCK_EXIT' && r.deletedId) deletedInfo.saidaIds.push(r.deletedId);
       }
     }
 
@@ -266,7 +365,7 @@ export async function syncOpsWithSupabase(ops, fetchImpl = globalThis.fetch, env
 
     try {
       const saved = await saveSupabaseState(state, version, fetchImpl, env);
-      await mirrorNormalizedTables(saved.state, fetchImpl, env);
+      await mirrorNormalizedTables(saved.state, deletedInfo, fetchImpl, env);
       return { ok: true, results, state: saved.state };
     } catch (err) {
       if (err.code === 'CONFLICT' && attempt < maxAttempts) {

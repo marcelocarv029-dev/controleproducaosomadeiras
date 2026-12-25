@@ -17,6 +17,7 @@ import {
   confirmDangerousAction,
   compressImageFile,
   uploadOrKeepPhoto,
+  productPhotoSrc,
   renderStatusPill
 } from './components.js';
 import { PRODUCT_PHOTOS } from '../seed.js';
@@ -25,14 +26,15 @@ export function renderProductsView({ db, onMutate }) {
   let sectorFilter = 'ALL';
 
   const openProductForm = (existing = null) => {
-    let fotoData = existing?.foto || PRODUCT_PHOTOS.canaleta14;
+    let fotoData = existing?.foto || '';
+    let photoUploading = false;
 
     openModal({
       title: existing ? '✏️ Editar Produto' : '+ Novo Produto',
       bodyHtml: `
         <form id="prod-form">
           <div style="text-align:center;margin-bottom:12px;">
-            <img id="pf-preview" src="${fotoData}" alt="Foto" style="width:160px;height:120px;object-fit:contain;margin:0 auto 8px;border-radius:12px;border:1px solid var(--border);background:var(--surface-alt);" />
+            <img id="pf-preview" src="${productPhotoSrc(fotoData)}" alt="Foto" style="width:160px;height:120px;object-fit:contain;margin:0 auto 8px;border-radius:12px;border:1px solid var(--border);background:var(--surface-alt);" />
             <label class="btn btn-outline btn-sm" style="display:inline-flex;cursor:pointer;">
               📷 Escolher / Tirar Foto
               <input id="pf-file" type="file" accept="image/*" capture="environment" style="display:none;" />
@@ -94,17 +96,33 @@ export function renderProductsView({ db, onMutate }) {
         fileInp?.addEventListener('change', async (e) => {
           const f = e.target.files?.[0];
           if (!f) return;
+          const submitBtn = document.querySelector('#prod-form button[type="submit"]');
+          photoUploading = true;
+          if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'ENVIANDO FOTO...';
+          }
           try {
             const compressed = await compressImageFile(f, 640);
             prevImg.src = compressed;
             fotoData = await uploadOrKeepPhoto(compressed, 'prod');
           } catch {
             showToast('Não foi possível processar a imagem', 'error');
+          } finally {
+            photoUploading = false;
+            if (submitBtn) {
+              submitBtn.disabled = false;
+              submitBtn.textContent = 'SALVAR PRODUTO';
+            }
           }
         });
 
         document.getElementById('prod-form')?.addEventListener('submit', async (e) => {
           e.preventDefault();
+          if (photoUploading) {
+            showToast('Aguarde o envio da foto terminar...', 'warning');
+            return;
+          }
           const payload = {
             id: existing?.id,
             nome: document.getElementById('pf-nome').value.trim(),

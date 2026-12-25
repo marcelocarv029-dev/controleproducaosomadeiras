@@ -14,7 +14,8 @@ import {
   openModal,
   closeModal,
   showToast,
-  confirmDangerousAction
+  confirmDangerousAction,
+  productPhotoSrc
 } from './components.js';
 
 export function renderOrdersView({ db, user, onMutate }) {
@@ -407,7 +408,7 @@ export function renderStockView({ db, user, onMutate }) {
             return `
               <div class="board-card" style="${b.abaixoMinimo ? 'border-color:#FCA5A5;' : ''}">
                 <div style="display:flex;gap:12px;align-items:center;">
-                  <img src="${p.foto || ''}" alt="" style="width:74px;height:74px;object-fit:contain;border-radius:10px;border:1px solid var(--border);background:var(--surface-alt);flex-shrink:0;" />
+                  <img src="${productPhotoSrc(p.foto)}" alt="" style="width:74px;height:74px;object-fit:contain;border-radius:10px;border:1px solid var(--border);background:var(--surface-alt);flex-shrink:0;" />
                   <div style="flex:1;min-width:0;">
                     <div class="fw-800" style="font-size:1.02rem;">${escapeHtml(p.nome)}</div>
                     <div class="text-muted" style="font-size:0.78rem;font-weight:700;">${SECTOR_LABELS[p.setor]} • ${escapeHtml(p.unidade || 'UN')}</div>

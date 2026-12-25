@@ -12,7 +12,7 @@ import {
   filterByPeriod,
   getRecordProduct
 } from '../logic.js';
-import { renderStatusPill, openModal } from './components.js';
+import { renderStatusPill, openModal, productPhotoSrc } from './components.js';
 
 export function renderBossDashboardView({ db, navigate }) {
   let period = 'hoje';
@@ -27,7 +27,7 @@ export function renderBossDashboardView({ db, navigate }) {
     const prod = getRecordProduct(g, prodMap);
     return `
       <div class="board-card">
-        <img src="${prod?.foto || ''}" alt="${escapeHtml(prod?.nome || 'Produto')}" class="product-photo-lg" />
+        <img src="${productPhotoSrc(prod?.foto)}" alt="${escapeHtml(prod?.nome || 'Produto')}" class="product-photo-lg" />
         <div class="row-between" style="align-items:flex-start;">
           <h3 class="board-card-title">${escapeHtml(prod?.nome || 'Produto')}</h3>
         </div>

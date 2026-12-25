@@ -1,4 +1,4 @@
-import { getOutboxOps, removeOutboxOps, saveLocalState } from './db.js';
+import { getAuthHeaders, getOutboxOps, removeOutboxOps, saveLocalState } from './db.js';
 import { applySyncOp, purgeDemoData } from './logic.js';
 
 export const SYNC_STATUS = {
@@ -7,7 +7,7 @@ export const SYNC_STATUS = {
   OFFLINE: 'OFFLINE'
 };
 
-export function createSyncManager({ getState, setState, onStatusChange }) {
+export function createSyncManager({ getState, setState, onStatusChange, onSyncError, onUnauthorized }) {
   let status = navigator.onLine ? SYNC_STATUS.SYNCED : SYNC_STATUS.OFFLINE;
   let pendingCount = 0;
   let syncingNow = false;
@@ -55,15 +55,26 @@ export function createSyncManager({ getState, setState, onStatusChange }) {
       if (ops.length > 0) {
         const res = await fetch('/api/sync', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+          credentials: 'same-origin',
           body: JSON.stringify({ ops })
         });
+        if (res.status === 401) {
+          syncingNow = false;
+          if (onUnauthorized) onUnauthorized();
+          return;
+        }
         if (!res.ok) throw new Error('Falha no sync');
         const data = await res.json();
         serverAvailable = true;
 
         const doneIds = ops.map((o) => o.opId);
         await removeOutboxOps(doneIds);
+
+        const failedOps = Array.isArray(data.results) ? data.results.filter((r) => r && r.ok === false) : [];
+        if (failedOps.length > 0 && onSyncError) {
+          onSyncError(failedOps);
+        }
 
         if (data.state) {
           purgeDemoData(data.state);
@@ -80,7 +91,16 @@ export function createSyncManager({ getState, setState, onStatusChange }) {
         notify(SYNC_STATUS.SYNCED, left.length);
       } else {
         // Pull latest state from server if reachable
-        const res = await fetch('/api/state', { cache: 'no-store' });
+        const res = await fetch('/api/state', {
+          cache: 'no-store',
+          headers: getAuthHeaders(),
+          credentials: 'same-origin'
+        });
+        if (res.status === 401) {
+          syncingNow = false;
+          if (onUnauthorized) onUnauthorized();
+          return;
+        }
         if (!res.ok) throw new Error('API indisponível');
         const data = await res.json();
         serverAvailable = true;

@@ -18,7 +18,7 @@ import {
   getAllowedSectorsForUser,
   getRecordProduct
 } from '../logic.js';
-import { renderStatusPill, openModal, closeModal } from './components.js';
+import { renderStatusPill, openModal, closeModal, productPhotoSrc } from './components.js';
 import { startVoiceCapture } from '../voice.js';
 
 export function renderSearchView({ db, user, params = {} }) {
@@ -95,7 +95,7 @@ export function renderSearchView({ db, user, params = {} }) {
             return `
               <div class="board-card">
                 <div style="display:flex;gap:12px;align-items:center;">
-                  <img src="${prod?.foto || ''}" alt="" style="width:82px;height:82px;object-fit:contain;border-radius:10px;border:1px solid var(--border);background:var(--surface-alt);flex-shrink:0;" />
+                  <img src="${productPhotoSrc(prod?.foto)}" alt="" style="width:82px;height:82px;object-fit:contain;border-radius:10px;border:1px solid var(--border);background:var(--surface-alt);flex-shrink:0;" />
                   <div style="flex:1;min-width:0;">
                     <div class="fw-800">${escapeHtml(prod?.nome || 'Produto')}</div>
                     <div class="text-muted" style="font-size:0.82rem;font-weight:700;">
@@ -123,7 +123,7 @@ export function renderSearchView({ db, user, params = {} }) {
           html += `<div class="grid-cards grid-cards-3">`;
           html += res.produtos.map((p) => `
             <div class="board-card">
-              <img src="${p.foto}" alt="${escapeHtml(p.nome)}" class="product-photo-md" />
+              <img src="${productPhotoSrc(p.foto)}" alt="${escapeHtml(p.nome)}" class="product-photo-md" />
               <div class="fw-800">${escapeHtml(p.nome)}</div>
               <div class="text-muted" style="font-size:0.84rem;font-weight:700;">
                 ${SECTOR_LABELS[p.setor]} • ${escapeHtml(p.codigo || '')} (${escapeHtml(p.unidade)})
@@ -266,7 +266,7 @@ export function renderHistoryView({ db, user }) {
           return `
             <div class="board-card">
               <div style="display:flex;gap:12px;align-items:center;">
-                <img src="${prod?.foto || ''}" alt="" style="width:82px;height:82px;object-fit:contain;border-radius:10px;border:1px solid var(--border);background:var(--surface-alt);flex-shrink:0;" />
+                <img src="${productPhotoSrc(prod?.foto)}" alt="" style="width:82px;height:82px;object-fit:contain;border-radius:10px;border:1px solid var(--border);background:var(--surface-alt);flex-shrink:0;" />
                 <div style="flex:1;min-width:0;">
                   <div style="font-size:0.75rem;font-weight:800;color:var(--text-muted);">${SECTOR_LABELS[r.setor]}</div>
                   <div class="fw-800" style="font-size:1.05rem;">${escapeHtml(prod?.nome || 'Produto')}</div>

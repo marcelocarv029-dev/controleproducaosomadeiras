@@ -1,5 +1,7 @@
 import { escapeHtml, formatDateBR, formatNumber } from '../utils.js';
 import { ROLES, SECTORS, PROD_STATUS, canAccessModule, canUndoEntry, getMarceneirosList, getRecordProduct } from '../logic.js';
+import { getAuthHeaders } from '../db.js';
+import { NO_PHOTO_PLACEHOLDER } from '../seed.js';
 import { SYNC_STATUS } from '../sync.js';
 
 export function showToast(message, tone = 'success', duration = 2600) {
@@ -205,13 +207,18 @@ export function compressImageFile(file, maxDim = 640) {
   });
 }
 
+export function productPhotoSrc(photo) {
+  return photo && String(photo).trim() ? photo : NO_PHOTO_PLACEHOLDER;
+}
+
 export async function uploadOrKeepPhoto(dataUrl, prefix = 'prod') {
   if (!dataUrl || !dataUrl.startsWith('data:image/')) return dataUrl;
   if (typeof navigator !== 'undefined' && !navigator.onLine) return dataUrl;
   try {
     const res = await fetch('/api/upload-photo', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      credentials: 'same-origin',
       body: JSON.stringify({ dataUrl, prefix })
     });
     if (!res.ok) return dataUrl;

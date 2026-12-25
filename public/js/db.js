@@ -9,6 +9,7 @@ const STORE_OUTBOX = 'sync_outbox';
 const LS_FALLBACK_KEY = 'cp_somadeiras_state_v1';
 const LS_OUTBOX_KEY = 'cp_somadeiras_outbox_v1';
 const LS_SESSION_KEY = 'cp_somadeiras_session_v1';
+const LS_TOKEN_KEY = 'cp_somadeiras_token_v1';
 const LS_AUTH_CACHE_KEY = 'cp_somadeiras_auth_cache_v1';
 
 function openIdb() {
@@ -204,6 +205,39 @@ export function setSavedSessionUserId(userId, remember = false) {
   } catch {
     // ignore
   }
+}
+
+export function getSavedSessionToken() {
+  try {
+    return sessionStorage.getItem(LS_TOKEN_KEY) || localStorage.getItem(LS_TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setSavedSessionToken(token, remember = false) {
+  try {
+    sessionStorage.removeItem(LS_TOKEN_KEY);
+    localStorage.removeItem(LS_TOKEN_KEY);
+    if (token) {
+      if (remember) {
+        localStorage.setItem(LS_TOKEN_KEY, token);
+      } else {
+        sessionStorage.setItem(LS_TOKEN_KEY, token);
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function getAuthHeaders(extra = {}) {
+  const token = getSavedSessionToken();
+  const headers = { ...extra };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
 }
 
 export function saveOfflineAuthVerifier(userId, plainPassword) {

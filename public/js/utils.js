@@ -250,27 +250,41 @@ function randomHex(len = 16) {
   return Math.random().toString(36).slice(2).padEnd(len, '0').slice(0, len);
 }
 
+function hashWithRounds(plain, salt, rounds) {
+  let digest = `${salt}:${String(plain ?? '')}`;
+  for (let i = 0; i < rounds; i++) {
+    digest = sha256Hex(`${salt}:${digest}`);
+  }
+  return digest;
+}
+
+export function isStrongPasswordHash(hash) {
+  return typeof hash === 'string' && hash.startsWith('sha256v2$');
+}
+
 export function hashPassword(plain, salt = null) {
   const s = salt || randomHex(16);
-  let digest = `${s}:${String(plain ?? '')}`;
-  for (let i = 0; i < 200; i++) {
-    digest = sha256Hex(`${s}:${digest}`);
-  }
-  return `sha256$${s}$${digest}`;
+  const digest = hashWithRounds(plain, s, 5000);
+  return `sha256v2$${s}$${digest}`;
 }
 
 export function verifyPassword(plain, userOrHash) {
   const candidate = String(plain ?? '');
   if (!userOrHash) return false;
   if (typeof userOrHash === 'string') {
+    if (userOrHash.startsWith('sha256v2$')) {
+      const parts = userOrHash.split('$');
+      if (parts.length !== 3) return false;
+      return `sha256v2$${parts[1]}$${hashWithRounds(candidate, parts[1], 5000)}` === userOrHash;
+    }
     if (userOrHash.startsWith('sha256$')) {
       const parts = userOrHash.split('$');
       if (parts.length !== 3) return false;
-      return hashPassword(candidate, parts[1]) === userOrHash;
+      return `sha256$${parts[1]}$${hashWithRounds(candidate, parts[1], 200)}` === userOrHash;
     }
     return candidate === userOrHash;
   }
-  if (userOrHash.senhaHash && String(userOrHash.senhaHash).startsWith('sha256$')) {
+  if (userOrHash.senhaHash && (String(userOrHash.senhaHash).startsWith('sha256v2$') || String(userOrHash.senhaHash).startsWith('sha256$'))) {
     return verifyPassword(candidate, userOrHash.senhaHash);
   }
   if (userOrHash.senha !== undefined && userOrHash.senha !== null) {

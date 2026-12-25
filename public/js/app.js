@@ -3,6 +3,9 @@ import {
   saveLocalState,
   getSavedSessionUserId,
   setSavedSessionUserId,
+  getSavedSessionToken,
+  setSavedSessionToken,
+  getAuthHeaders,
   saveOfflineAuthVerifier,
   verifyOfflineAuth,
   mutateAndQueue
@@ -77,11 +80,19 @@ async function handleRestoreBackup(restoredState) {
   db = restoredState;
   await saveLocalState(db);
   try {
-    await fetch('/api/restore', {
+    const res = await fetch('/api/restore', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      credentials: 'same-origin',
       body: JSON.stringify({ state: db })
     });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.state) {
+        db = data.state;
+        await saveLocalState(db);
+      }
+    }
   } catch {
     // Offline/static fallback keeps local restored copy
   }
@@ -147,6 +158,9 @@ async function handleLogin(username, password, remember = true) {
         if (data.ok && data.user) {
           usedServer = true;
           authenticatedUser = data.user;
+          if (data.token) {
+            setSavedSessionToken(data.token, remember);
+          }
           saveOfflineAuthVerifier(data.user.id, password);
           const idx = db.usuarios.findIndex((u) => u.id === data.user.id);
           if (idx >= 0) {
@@ -183,11 +197,18 @@ async function handleLogin(username, password, remember = true) {
   }
 }
 
-function handleLogout() {
+function handleLogout(msg = '') {
   currentUser = null;
   setSavedSessionUserId(null);
+  setSavedSessionToken(null);
   currentRoute = 'login';
   routeParams = {};
+  loginError = msg || '';
+  try {
+    fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+  } catch {
+    // ignore
+  }
   render();
 }
 
@@ -320,9 +341,12 @@ async function init() {
   const savedId = getSavedSessionUserId();
   if (savedId) {
     const found = db.usuarios.find((u) => u.id === savedId && u.ativo !== false);
-    if (found) {
+    if (found && (!navigator.onLine || getSavedSessionToken())) {
       currentUser = found;
       currentRoute = getDefaultRouteForUser(found);
+    } else if (found && navigator.onLine && !getSavedSessionToken()) {
+      setSavedSessionUserId(null);
+      loginError = 'Sessão atualizada por segurança. Entre novamente.';
     }
   }
 
@@ -331,6 +355,15 @@ async function init() {
     setState: (nextState) => {
       db = nextState;
       render();
+    },
+    onSyncError: (failedOps) => {
+      const firstErr = failedOps[0]?.error || 'Uma operação não pôde ser salva no servidor.';
+      showToast(`⚠️ ${firstErr}`, 'warning', 4500);
+    },
+    onUnauthorized: () => {
+      if (currentUser) {
+        handleLogout('Sua sessão expirou. Entre novamente.');
+      }
     },
     onStatusChange: (nextInfo) => {
       syncInfo = nextInfo;

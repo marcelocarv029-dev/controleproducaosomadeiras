@@ -22,12 +22,13 @@ import {
   parseVoiceProduction,
   getRecordProduct
 } from '../logic.js';
-import { renderStatusPill, showToast, openModal, closeModal, compressImageFile, uploadOrKeepPhoto, openCorrectionModal } from './components.js';
+import { renderStatusPill, showToast, openModal, closeModal, compressImageFile, uploadOrKeepPhoto, productPhotoSrc, openCorrectionModal } from './components.js';
 import { startVoiceCapture } from '../voice.js';
 import { PRODUCT_PHOTOS } from '../seed.js';
 
 export function openNewUnregisteredProductModal({ db = null, sector = SECTORS.MARCENARIA, onMutate, onSaved }) {
-  let fotoData = PRODUCT_PHOTOS.mesa;
+  let fotoData = '';
+  let photoUploading = false;
   const marceneirosList = sector === SECTORS.MARCENARIA && db ? getMarceneirosList(db) : [];
   let selectedMarcIds = [];
 
@@ -39,7 +40,7 @@ export function openNewUnregisteredProductModal({ db = null, sector = SECTORS.MA
       </div>
       <form id="unreg-prod-form">
         <div style="text-align:center;margin-bottom:12px;">
-          <img id="up-preview" src="${fotoData}" alt="Foto do produto" style="width:170px;height:130px;object-fit:contain;margin:0 auto 8px;border-radius:12px;border:1px solid var(--border);background:var(--surface-alt);" />
+          <img id="up-preview" src="${productPhotoSrc(fotoData)}" alt="Foto do produto" style="width:170px;height:130px;object-fit:contain;margin:0 auto 8px;border-radius:12px;border:1px solid var(--border);background:var(--surface-alt);" />
           <label class="btn btn-primary btn-sm" style="display:inline-flex;cursor:pointer;">
             📷 TIRAR / ESCOLHER FOTO
             <input id="up-file" type="file" accept="image/*" capture="environment" style="display:none;" />
@@ -134,17 +135,33 @@ export function openNewUnregisteredProductModal({ db = null, sector = SECTORS.MA
       fileInp?.addEventListener('change', async (e) => {
         const f = e.target.files?.[0];
         if (!f) return;
+        const submitBtn = document.querySelector('#unreg-prod-form button[type="submit"]');
+        photoUploading = true;
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = 'ENVIANDO FOTO...';
+        }
         try {
           const compressed = await compressImageFile(f, 640);
           prevImg.src = compressed;
           fotoData = await uploadOrKeepPhoto(compressed, 'unreg');
         } catch {
           showToast('Não foi possível processar a foto', 'error');
+        } finally {
+          photoUploading = false;
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'SALVAR PRODUÇÃO';
+          }
         }
       });
 
       document.getElementById('unreg-prod-form')?.addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (photoUploading) {
+          showToast('Aguarde o envio da foto terminar...', 'warning');
+          return;
+        }
         const nome = document.getElementById('up-nome').value.trim();
         const unidade = document.getElementById('up-unidade').value;
         const quantidade = Number(document.getElementById('up-qty').value);
@@ -384,7 +401,7 @@ function renderSectorItemCard(rec, prod, userMap, canBreak, canCorrect = true) {
   return `
     <div class="board-card">
       <div style="display:flex;gap:12px;align-items:center;">
-        <img src="${prod?.foto || ''}" alt="${escapeHtml(prod?.nome || 'Produto')}" style="width:92px;height:92px;object-fit:contain;background:var(--surface-alt);border-radius:12px;border:1px solid var(--border);flex-shrink:0;padding:4px;" />
+        <img src="${productPhotoSrc(prod?.foto)}" alt="${escapeHtml(prod?.nome || 'Produto')}" style="width:92px;height:92px;object-fit:contain;background:var(--surface-alt);border-radius:12px;border:1px solid var(--border);flex-shrink:0;padding:4px;" />
         <div style="flex:1;min-width:0;">
           <h3 class="board-card-title" style="font-size:1.08rem;">${escapeHtml(prod?.nome || 'Produto')}</h3>
           <div style="font-size:0.8rem;color:var(--text-muted);font-weight:700;margin-top:2px;">
@@ -862,7 +879,7 @@ export function renderRegisterProductionView({ db, user, params = {}, navigate, 
               <div class="grid-cards grid-cards-3">
                 ${list.map((p) => `
                   <button type="button" class="product-select-card" data-pick-prod="${p.id}">
-                    <img src="${p.foto}" alt="${escapeHtml(p.nome)}" class="product-photo-md" />
+                    <img src="${productPhotoSrc(p.foto)}" alt="${escapeHtml(p.nome)}" class="product-photo-md" />
                     <div class="product-select-name">${escapeHtml(p.nome)}</div>
                     <div class="product-select-meta">${escapeHtml(p.codigo || '')} • ${escapeHtml(p.unidade)}</div>
                   </button>
@@ -950,7 +967,7 @@ export function renderRegisterProductionView({ db, user, params = {}, navigate, 
 
         container.innerHTML = `
           <div class="card" style="max-width:480px;margin:0 auto;">
-            <img src="${prod.foto}" alt="${escapeHtml(prod.nome)}" class="product-photo-lg" />
+            <img src="${productPhotoSrc(prod.foto)}" alt="${escapeHtml(prod.nome)}" class="product-photo-lg" />
             <h2 style="margin:12px 0 4px;font-size:1.3rem;font-weight:800;text-align:center;">${escapeHtml(prod.nome)}</h2>
             <div style="text-align:center;color:var(--text-muted);font-weight:700;margin-bottom:14px;">
               ${SECTOR_LABELS[prod.setor]} • Unidade: ${escapeHtml(prod.unidade)}
@@ -1182,7 +1199,7 @@ export function renderFastProductionView({ db, user, params = {}, navigate, onMu
           preview.style.alignItems = 'center';
           preview.style.gap = '10px';
           preview.innerHTML = `
-            <img src="${prod.foto}" alt="" style="width:60px;height:60px;object-fit:contain;border-radius:10px;border:1px solid var(--border);background:var(--surface-alt);" />
+            <img src="${productPhotoSrc(prod.foto)}" alt="" style="width:60px;height:60px;object-fit:contain;border-radius:10px;border:1px solid var(--border);background:var(--surface-alt);" />
             <div>
               <div class="fw-800">${escapeHtml(prod.nome)}</div>
               <div class="text-muted" style="font-size:0.85rem;font-weight:700;">${SECTOR_LABELS[prod.setor]} • ${escapeHtml(prod.unidade)}</div>
@@ -1408,7 +1425,7 @@ export function renderRegisterBreakageView({ db, user, params = {}, navigate, on
         if (prevEl) {
           prevEl.innerHTML = `
             <div style="display:flex;align-items:center;gap:12px;">
-              <img src="${prod?.foto || ''}" alt="" style="width:76px;height:76px;object-fit:contain;border-radius:10px;border:1px solid var(--border);background:var(--surface-alt);" />
+              <img src="${productPhotoSrc(prod?.foto)}" alt="" style="width:76px;height:76px;object-fit:contain;border-radius:10px;border:1px solid var(--border);background:var(--surface-alt);" />
               <div>
                 <div class="fw-800">${escapeHtml(prod?.nome || '')}</div>
                 <div style="font-size:0.9rem;font-weight:700;">Produzidas: ${rec.quantidade} • Quebras atuais: ${curQuebra}</div>
@@ -1524,7 +1541,7 @@ export function renderBreakageHistoryView({ db, user, navigate }) {
           return `
             <div class="board-card">
               <div style="display:flex;gap:12px;align-items:center;">
-                <img src="${prod?.foto || ''}" alt="" style="width:84px;height:84px;object-fit:contain;border-radius:10px;border:1px solid var(--border);background:var(--surface-alt);flex-shrink:0;" />
+                <img src="${productPhotoSrc(prod?.foto)}" alt="" style="width:84px;height:84px;object-fit:contain;border-radius:10px;border:1px solid var(--border);background:var(--surface-alt);flex-shrink:0;" />
                 <div style="flex:1;min-width:0;">
                   <div class="fw-800" style="font-size:1.05rem;">${escapeHtml(prod?.nome || 'Produto')}</div>
                   <div class="text-muted" style="font-size:0.82rem;font-weight:700;">

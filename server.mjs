@@ -8,10 +8,16 @@ import {
   applySyncOp,
   purgeDemoData,
   authenticateUser,
-  sanitizeStateForClient
+  sanitizeStateForClient,
+  mergeUserSecretsOnRestore,
+  canUserExecuteSyncOp
 } from './public/js/logic.js';
 import {
   getSupabaseConfig,
+  getAuthenticatedSession,
+  issueSessionToken,
+  buildSessionCookie,
+  clearSessionCookie,
   loadSupabaseState,
   saveSupabaseState,
   syncOpsWithSupabase,
@@ -141,20 +147,28 @@ export function createAppServer(options = {}) {
           if (auth.upgraded) {
             try { await saveSupabaseState(state, version, fetchImpl, env); } catch {}
           }
-          return sendJson(res, 200, { ok: true, user: auth.user });
+          const token = issueSessionToken(auth.user, env);
+          return sendJson(res, 200, { ok: true, user: auth.user, token }, { 'Set-Cookie': buildSessionCookie(token) });
         }
         const auth = authenticateUser(db, body.username, body.password);
         if (!auth.ok) return sendJson(res, 401, { ok: false, error: auth.error });
         if (auth.upgraded) {
           saveDb(db, dbFilePath);
         }
-        return sendJson(res, 200, { ok: true, user: auth.user });
+        const token = issueSessionToken(auth.user, env);
+        return sendJson(res, 200, { ok: true, user: auth.user, token }, { 'Set-Cookie': buildSessionCookie(token) });
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: err.message });
       }
     }
 
+    if (req.method === 'POST' && pathname === '/api/logout') {
+      return sendJson(res, 200, { ok: true }, { 'Set-Cookie': clearSessionCookie() });
+    }
+
     if (req.method === 'POST' && pathname === '/api/upload-photo') {
+      const session = getAuthenticatedSession(req, env);
+      if (!session) return sendJson(res, 401, { ok: false, error: 'Sessão expirada ou não autenticada.' });
       try {
         const body = await readJsonBody(req);
         const dataUrl = String(body.dataUrl || '');
@@ -169,6 +183,8 @@ export function createAppServer(options = {}) {
     }
 
     if (req.method === 'GET' && pathname === '/api/state') {
+      const session = getAuthenticatedSession(req, env);
+      if (!session) return sendJson(res, 401, { ok: false, error: 'Sessão expirada ou não autenticada.' });
       try {
         if (useSupabase) {
           const { state } = await loadSupabaseState(fetchImpl, env);
@@ -181,20 +197,27 @@ export function createAppServer(options = {}) {
     }
 
     if (req.method === 'POST' && pathname === '/api/sync') {
+      const session = getAuthenticatedSession(req, env);
+      if (!session) return sendJson(res, 401, { ok: false, error: 'Sessão expirada ou não autenticada.' });
       try {
         const body = await readJsonBody(req);
         const ops = Array.isArray(body.ops) ? body.ops : [];
 
         if (useSupabase) {
-          const result = await syncOpsWithSupabase(ops, fetchImpl, env);
+          const result = await syncOpsWithSupabase(ops, fetchImpl, env, session);
           if (result?.state) result.state = sanitizeStateForClient(result.state);
           return sendJson(res, 200, result);
         }
 
+        const liveUser = (db.usuarios || []).find((u) => u.id === session.uid);
         const results = [];
         let changed = false;
 
         for (const op of ops) {
+          if (!liveUser || liveUser.ativo === false || !canUserExecuteSyncOp(liveUser, op?.type)) {
+            results.push({ opId: op?.opId, ok: false, error: 'Sem permissão para executar esta operação.' });
+            continue;
+          }
           const r = applySyncOp(db, op);
           results.push({ opId: op?.opId, ...r });
           if (r.ok && !r.duplicate) {
@@ -213,10 +236,14 @@ export function createAppServer(options = {}) {
     }
 
     if (req.method === 'GET' && pathname === '/api/backup') {
+      const session = getAuthenticatedSession(req, env);
+      if (!session || session.perfil !== 'ADMIN') {
+        return sendJson(res, 403, { ok: false, error: 'Apenas Administradores podem baixar backup.' });
+      }
       try {
         const dateStr = new Date().toISOString().slice(0, 10);
         const snapshot = useSupabase ? (await loadSupabaseState(fetchImpl, env)).state : db;
-        return sendJson(res, 200, snapshot, {
+        return sendJson(res, 200, sanitizeStateForClient(snapshot), {
           'Content-Disposition': `attachment; filename="controle-producao-backup-${dateStr}.json"`
         });
       } catch (err) {
@@ -225,6 +252,10 @@ export function createAppServer(options = {}) {
     }
 
     if (req.method === 'POST' && pathname === '/api/restore') {
+      const session = getAuthenticatedSession(req, env);
+      if (!session || session.perfil !== 'ADMIN') {
+        return sendJson(res, 403, { ok: false, error: 'Apenas Administradores podem restaurar backup.' });
+      }
       try {
         const body = await readJsonBody(req);
         const candidate = body.state || body;
@@ -234,11 +265,13 @@ export function createAppServer(options = {}) {
         candidate.updatedAt = new Date().toISOString();
 
         if (useSupabase) {
-          await loadSupabaseState(fetchImpl, env);
+          const { state: existingState } = await loadSupabaseState(fetchImpl, env);
+          mergeUserSecretsOnRestore(candidate, existingState);
           const saved = await saveSupabaseState(candidate, null, fetchImpl, env);
           return sendJson(res, 200, { ok: true, state: sanitizeStateForClient(saved.state) });
         }
 
+        mergeUserSecretsOnRestore(candidate, db);
         db = candidate;
         saveDb(db, dbFilePath);
         return sendJson(res, 200, { ok: true, state: sanitizeStateForClient(db) });

@@ -26,6 +26,8 @@ import {
   applySyncOp,
   authenticateUser,
   sanitizeStateForClient,
+  mergeUserSecretsOnRestore,
+  canUserExecuteSyncOp,
   canAccessModule,
   canManageTerms,
   canUndoStockExit,
@@ -287,12 +289,12 @@ test('KPIs do Painel somam corretamente produzidos, quebrados, entradas e penden
   assert.equal(kpis.pendentes, 28);
 });
 
-function invokeServer(server, { method = 'GET', url = '/', body = null }) {
+function invokeServer(server, { method = 'GET', url = '/', body = null, headers = {} }) {
   return new Promise((resolve) => {
     const req = new EventEmitter();
     req.method = method;
     req.url = url;
-    req.headers = { 'content-type': 'application/json' };
+    req.headers = { 'content-type': 'application/json', ...headers };
     req.destroy = () => {};
 
     const chunks = [];
@@ -340,9 +342,24 @@ test('Servidor HTTP PWA e API /api/sync funcionam ponta a ponta', async () => {
     const manifestRes = await invokeServer(server, { method: 'GET', url: '/manifest.webmanifest' });
     assert.equal(manifestRes.status, 200);
 
+    // Sem sessão -> 401
+    const unauthSync = await invokeServer(server, { method: 'POST', url: '/api/sync', body: { ops: [] } });
+    assert.equal(unauthSync.status, 401);
+
+    const loginRes = await invokeServer(server, {
+      method: 'POST',
+      url: '/api/login',
+      body: { username: 'admin', password: '123' }
+    });
+    assert.equal(loginRes.status, 200);
+    const { token } = JSON.parse(loginRes.body);
+    assert.ok(token);
+    const authHeaders = { authorization: `Bearer ${token}` };
+
     const syncRes = await invokeServer(server, {
       method: 'POST',
       url: '/api/sync',
+      headers: authHeaders,
       body: {
         ops: [
           {
@@ -365,10 +382,11 @@ test('Servidor HTTP PWA e API /api/sync funcionam ponta a ponta', async () => {
     assert.equal(syncData.ok, true);
     assert.ok(syncData.state.producoes.some((r) => r.produtoId === 'prd_teste_1' && r.quantidade === 200));
 
-    const backupRes = await invokeServer(server, { method: 'GET', url: '/api/backup' });
+    const backupRes = await invokeServer(server, { method: 'GET', url: '/api/backup', headers: authHeaders });
     assert.equal(backupRes.status, 200);
     const backupJson = JSON.parse(backupRes.body);
     assert.ok(Array.isArray(backupJson.produtos));
+    assert.ok(backupJson.usuarios.every((u) => u.senha === undefined && u.senhaHash === undefined));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -538,9 +556,18 @@ test('server.mjs (Render) usa Supabase automaticamente quando variáveis estão 
   assert.equal(healthRes.status, 200);
   assert.equal(JSON.parse(healthRes.body).backend, 'supabase');
 
+  const loginRes = await invokeServer(server, {
+    method: 'POST',
+    url: '/api/login',
+    body: { username: 'admin', password: '123' }
+  });
+  assert.equal(loginRes.status, 200);
+  const { token } = JSON.parse(loginRes.body);
+
   const syncRes = await invokeServer(server, {
     method: 'POST',
     url: '/api/sync',
+    headers: { authorization: `Bearer ${token}` },
     body: {
       ops: [
         {
@@ -833,9 +860,9 @@ test('Correção de erro: Editar quantidade e tipo de destino (CORRECT_PRODUCTIO
   assert.equal(reg.numeroPedido, '12345');
 });
 
-test('Autenticação com hash SHA-256, /api/login e sanitização de senhas na API', async () => {
+test('Autenticação com hash SHA-256v2, /api/login, sessão obrigatória e sanitização', async () => {
   const hash = hashPassword('minhaSenha123');
-  assert.ok(hash.startsWith('sha256$'));
+  assert.ok(hash.startsWith('sha256v2$'));
   assert.equal(verifyPassword('minhaSenha123', hash), true);
   assert.equal(verifyPassword('errada', hash), false);
 
@@ -843,6 +870,7 @@ test('Autenticação com hash SHA-256, /api/login e sanitização de senhas na A
   const authOk = authenticateUser(db, 'admin', '123');
   assert.equal(authOk.ok, true);
   assert.equal(authOk.upgraded, true);
+  assert.ok(db.usuarios[0].senhaHash.startsWith('sha256v2$'));
   assert.equal(authOk.user.senha, undefined);
   assert.equal(authOk.user.senhaHash, undefined);
 
@@ -855,10 +883,9 @@ test('Autenticação com hash SHA-256, /api/login e sanitização de senhas na A
   const server = createAppServer({ dbFilePath: tmpDb });
 
   try {
-    const stateRes = await invokeServer(server, { method: 'GET', url: '/api/state' });
-    const stateData = JSON.parse(stateRes.body);
-    assert.equal(stateData.ok, true);
-    assert.ok(stateData.state.usuarios.every((u) => u.senha === undefined && u.senhaHash === undefined));
+    // Sem token -> 401
+    const unauthState = await invokeServer(server, { method: 'GET', url: '/api/state' });
+    assert.equal(unauthState.status, 401);
 
     const badLogin = await invokeServer(server, {
       method: 'POST',
@@ -875,9 +902,20 @@ test('Autenticação com hash SHA-256, /api/login e sanitização de senhas na A
     assert.equal(goodLogin.status, 200);
     const loginJson = JSON.parse(goodLogin.body);
     assert.equal(loginJson.ok, true);
+    assert.ok(loginJson.token);
     assert.equal(loginJson.user.usuario, 'admin');
     assert.equal(loginJson.user.senha, undefined);
     assert.equal(loginJson.user.senhaHash, undefined);
+
+    const stateRes = await invokeServer(server, {
+      method: 'GET',
+      url: '/api/state',
+      headers: { authorization: `Bearer ${loginJson.token}` }
+    });
+    assert.equal(stateRes.status, 200);
+    const stateData = JSON.parse(stateRes.body);
+    assert.equal(stateData.ok, true);
+    assert.ok(stateData.state.usuarios.every((u) => u.senha === undefined && u.senhaHash === undefined));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -1291,4 +1329,51 @@ test('Cadastro de vários produtos em lote (parseBulkProductsText + SAVE_PRODUCT
   assert.equal(r2.createdCount, 1);
   assert.equal(r2.skippedCount, 1);
   assert.equal(db.produtos.length, 5);
+});
+
+test('Auditoria de segurança: restaurar backup preserva senhas, DELETE_PRODUCT valida saídas/termos e permissões no servidor', () => {
+  const existing = createInitialDatabase();
+  authenticateUser(existing, 'admin', '123');
+  const sanitizedBackup = sanitizeStateForClient(existing);
+  assert.equal(sanitizedBackup.usuarios[0].senhaHash, undefined);
+
+  mergeUserSecretsOnRestore(sanitizedBackup, existing);
+  assert.equal(sanitizedBackup.usuarios[0].senhaHash, existing.usuarios[0].senhaHash);
+  assert.equal(verifyPassword('123', sanitizedBackup.usuarios[0]), true);
+
+  // DELETE_PRODUCT deve bloquear produto usado em saída ou termo
+  existing.produtos.push(
+    { id: 'prd_s1', nome: 'Viga', setor: SECTORS.PRE_MOLDADOS, unidade: 'UN', ativo: true },
+    { id: 'prd_t1', nome: 'Porta Especial', setor: SECTORS.MARCENARIA, unidade: 'UN', ativo: true }
+  );
+  existing.saidas.push({ id: 'sai_1', produtoId: 'prd_s1', quantidade: 1 });
+  existing.termosProducao.push({
+    id: 'trm_1',
+    status: 'ABERTO',
+    itens: [{ id: 'it_1', produtoId: 'prd_t1', nomeProduto: 'Porta Especial', quantidade: 1 }]
+  });
+
+  const delSaida = applySyncOp(existing, {
+    opId: 'op_del_s1',
+    type: 'DELETE_PRODUCT',
+    actorId: 'usr_admin',
+    payload: { id: 'prd_s1' }
+  });
+  assert.equal(delSaida.ok, false);
+
+  const delTermo = applySyncOp(existing, {
+    opId: 'op_del_t1',
+    type: 'DELETE_PRODUCT',
+    actorId: 'usr_admin',
+    payload: { id: 'prd_t1' }
+  });
+  assert.equal(delTermo.ok, false);
+
+  // Permissões de servidor
+  const vendedor = { id: 'usr_v', perfil: ROLES.VENDEDOR, ativo: true };
+  assert.equal(canUserExecuteSyncOp(vendedor, 'DELETE_PRODUCT'), false);
+  assert.equal(canUserExecuteSyncOp(vendedor, 'SAVE_USER'), false);
+  assert.equal(canUserExecuteSyncOp(vendedor, 'REGISTER_STOCK_EXIT'), true);
+  assert.equal(canUserExecuteSyncOp(vendedor, 'SAVE_PRODUCTION_TERM'), true);
+  assert.equal(canUserExecuteSyncOp(vendedor, 'DELETE_STOCK_EXIT'), false);
 });

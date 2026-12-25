@@ -1,5 +1,12 @@
-import { authenticateUser, readBodyJson, sendApiJson } from './_lib/supabaseStore.js';
-import { loadSupabaseState, saveSupabaseState } from './_lib/supabaseStore.js';
+import {
+  authenticateUser,
+  buildSessionCookie,
+  issueSessionToken,
+  loadSupabaseState,
+  readBodyJson,
+  saveSupabaseState,
+  sendApiJson
+} from './_lib/supabaseStore.js';
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -19,7 +26,10 @@ export default async function handler(req, res) {
         // não bloqueia login caso ocorra concorrência na atualização do hash
       }
     }
-    return sendApiJson(res, 200, { ok: true, user: auth.user });
+    const token = issueSessionToken(auth.user);
+    return sendApiJson(res, 200, { ok: true, user: auth.user, token }, {
+      'Set-Cookie': buildSessionCookie(token)
+    });
   } catch (err) {
     return sendApiJson(res, 500, { ok: false, error: err.message });
   }

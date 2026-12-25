@@ -8,7 +8,8 @@ import {
   normalizeText,
   replacePortugueseNumbers,
   hashPassword,
-  verifyPassword
+  verifyPassword,
+  isStrongPasswordHash
 } from './utils.js';
 
 export const SECTORS = {
@@ -468,7 +469,7 @@ export function authenticateUser(db, username, password) {
   }
 
   let upgraded = false;
-  if (!match.senhaHash && match.senha !== undefined) {
+  if (!isStrongPasswordHash(match.senhaHash)) {
     match.senhaHash = hashPassword(password);
     delete match.senha;
     upgraded = true;
@@ -479,6 +480,92 @@ export function authenticateUser(db, username, password) {
     user: sanitizeUserForClient(match),
     upgraded
   };
+}
+
+/**
+ * Ao restaurar um backup sanitizado (sem senhas), preserva senhaHash/senha existentes
+ * para impedir que todos os usuários fiquem bloqueados sem acesso.
+ */
+export function mergeUserSecretsOnRestore(candidateState, existingState) {
+  if (!candidateState || !Array.isArray(candidateState.usuarios)) return candidateState;
+  const existingById = new Map((existingState?.usuarios || []).map((u) => [u.id, u]));
+  const existingByLogin = new Map(
+    (existingState?.usuarios || []).map((u) => [String(u.usuario || '').toLowerCase(), u])
+  );
+
+  candidateState.usuarios = candidateState.usuarios.map((u) => {
+    if (!u) return u;
+    if (u.senhaHash || u.senha !== undefined) return u;
+    const prev = existingById.get(u.id) || existingByLogin.get(String(u.usuario || '').toLowerCase());
+    if (!prev) return u;
+    const restored = { ...u };
+    if (prev.senhaHash) restored.senhaHash = prev.senhaHash;
+    else if (prev.senha !== undefined) restored.senha = prev.senha;
+    return restored;
+  });
+
+  return candidateState;
+}
+
+/**
+ * Validação de permissões no servidor para operações de /api/sync.
+ */
+export function canUserExecuteSyncOp(user, opType) {
+  if (!user || user.ativo === false) return false;
+  const p = user.perfil;
+  if (p === ROLES.ADMIN) return true;
+
+  switch (opType) {
+    case 'SAVE_USER':
+    case 'DELETE_USER':
+    case 'SAVE_PRODUCT':
+    case 'SAVE_PRODUCTS_BULK':
+    case 'TOGGLE_PRODUCT':
+    case 'DELETE_PRODUCT':
+    case 'SAVE_SETTINGS':
+    case 'PURGE_DEMO_DATA':
+      return false;
+
+    case 'SAVE_PRODUCTION':
+    case 'SAVE_UNREGISTERED_PRODUCTION':
+    case 'UPDATE_TERM_ITEM_PROGRESS':
+      return p === ROLES.PRODUCAO;
+
+    case 'DELETE_PRODUCTION':
+      return p === ROLES.PRODUCAO || p === ROLES.PATRAO || p === ROLES.CONFERENCIA;
+
+    case 'CORRECT_PRODUCTION':
+      return p === ROLES.PRODUCAO || p === ROLES.PATRAO || p === ROLES.CONFERENCIA;
+
+    case 'REGISTER_BREAKAGE':
+      return p === ROLES.PRODUCAO || p === ROLES.CONFERENCIA;
+
+    case 'CONFIRM_CONFERENCE':
+    case 'MARK_ENTRY':
+    case 'REGISTER_TEMP_PRODUCT':
+      return p === ROLES.CONFERENCIA;
+
+    case 'UNDO_ENTRY':
+    case 'MARK_ORDER_DELIVERED':
+    case 'REOPEN_ORDER':
+    case 'DELETE_STOCK_EXIT':
+      return p === ROLES.CONFERENCIA || p === ROLES.PATRAO;
+
+    case 'REGISTER_STOCK_EXIT':
+      return p === ROLES.CONFERENCIA || p === ROLES.PATRAO || p === ROLES.VENDEDOR;
+
+    case 'SAVE_PRODUCTION_TERM':
+    case 'CANCEL_PRODUCTION_TERM':
+    case 'SAVE_CUSTOM_SERVICE_TAG':
+    case 'REMOVE_CUSTOM_SERVICE_TAG':
+      return p === ROLES.VENDEDOR || p === ROLES.PATRAO;
+
+    case 'MARK_NOTIFICATIONS_READ':
+      return true;
+
+    default:
+      return false;
+  }
 }
 
 export function computeStockBalances(db) {
@@ -1999,9 +2086,13 @@ export function applySyncOp(db, op) {
     }
 
     case 'DELETE_PRODUCT': {
-      const used = (db.producoes || []).some((r) => r.produtoId === p.id);
-      if (used) {
-        return { ok: false, error: 'Produto já utilizado no histórico. Inative-o em vez de excluir.' };
+      const usedInProd = (db.producoes || []).some((r) => r.produtoId === p.id);
+      const usedInExits = (db.saidas || []).some((s) => s.produtoId === p.id);
+      const usedInTerms = (db.termosProducao || []).some((t) =>
+        t && t.status !== 'CANCELADO' && Array.isArray(t.itens) && t.itens.some((it) => it.produtoId === p.id)
+      );
+      if (usedInProd || usedInExits || usedInTerms) {
+        return { ok: false, error: 'Produto já utilizado em produções, saídas ou termos. Inative-o em vez de excluir.' };
       }
       const idx = db.produtos.findIndex((x) => x.id === p.id);
       if (idx === -1) return { ok: false, error: 'Produto não encontrado' };
@@ -2021,7 +2112,8 @@ export function applySyncOp(db, op) {
         existing.nome = p.nome;
         existing.usuario = String(p.usuario).trim();
         if (p.senha) {
-          existing.senhaHash = String(p.senha).startsWith('sha256$') ? p.senha : hashPassword(p.senha);
+          const isHashed = String(p.senha).startsWith('sha256$') || String(p.senha).startsWith('sha256v2$');
+          existing.senhaHash = isHashed ? p.senha : hashPassword(p.senha);
           delete existing.senha;
         }
         existing.perfil = p.perfil;
@@ -2033,11 +2125,12 @@ export function applySyncOp(db, op) {
         result.usuario = existing;
       } else {
         const rawPass = p.senha || '1234';
+        const isHashed = String(rawPass).startsWith('sha256$') || String(rawPass).startsWith('sha256v2$');
         const novo = {
           id: p.id || generateId('usr'),
           nome: p.nome,
           usuario: String(p.usuario).trim(),
-          senhaHash: String(rawPass).startsWith('sha256$') ? rawPass : hashPassword(rawPass),
+          senhaHash: isHashed ? rawPass : hashPassword(rawPass),
           perfil: p.perfil,
           setor: p.setor || 'AMBOS',
           ativo: p.ativo !== undefined ? Boolean(p.ativo) : true,
