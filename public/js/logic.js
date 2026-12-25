@@ -755,60 +755,64 @@ export function computeSalesOrders(db, refDate = new Date()) {
 }
 
 /**
- * Extrai pares simples { nomeProduto, quantidade } de texto OCR de print de pedido.
+ * Extrai pares simples { nomeProduto, quantidade } de texto OCR de print de pedido ou texto colado.
+ * Ignora ruídos de interface (ex.: Rensoftware Balcão, atalhos Ctrl+, cabeçalhos, totais e valores R$).
  */
 export function parseOrderScreenshotText(rawText) {
   const lines = String(rawText || '')
     .split(/\r?\n/)
     .map((l) => l.replace(/[|•·▪►]+/g, ' ').replace(/\s+/g, ' ').trim())
-    .filter((l) => l.length >= 2);
+    .filter((l) => l.length >= 3);
 
-  const noiseRe = /^(pedido|cliente|data|emissao|prazo|telefone|fone|cpf|cnpj|endereco|bairro|cidade|subtotal|total|desconto|frete|pagamento|obs|observa|assinatura|vendedor|pagina|orcamento|valor|preco|unit|item|descricao|qtd|quant)\b/i;
+  const noiseStartRe = /^(pedido|cliente|data|hora|emissao|prazo|telefone|fone|cpf|cnpj|endereco|bairro|cidade|subtotal|total|desconto|frete|pagamento|obs|observa|assinatura|vendedor|pagina|orcamento|valor|preco|unit|item|descricao|qtd|quant|busca de produto|pesquisar|excluir item|alterar item|incluir|gravar|salvar|cancelar|fechar|imprimir|confirmar|finalizar|rensoftware|balcao|consulta|caixa|troco|condicao|forma de pag|status|situacao)\b/i;
+  const noiseAnywhereRe = /(rensoftware|balcao|ctrl\s*\+|ctr\s*\+|alt\s*\+|busca de produto|pesquisar a par|excluir item|alterar item|emissao vendedor|==|\d{2}\/\d{2}\/\d{4})/i;
   const items = [];
 
   for (const rawLine of lines) {
-    // Remove preços isolados tipo R$ 120,00 no final
-    const line = rawLine.replace(/R\$\s*\d{1,3}(?:\.\d{3})*(?:,\d{2})?/gi, '').trim();
-    if (!line || line.length < 2) continue;
+    // Remove preços isolados tipo R$ 120,00 ou 120,00 no final após espaço
+    const line = rawLine
+      .replace(/R\$\s*\d{1,3}(?:\.\d{3})*(?:,\d{2})?/gi, '')
+      .replace(/\s+\d{1,3}(?:\.\d{3})*,\d{2}\s*$/g, '')
+      .trim();
+    if (!line || line.length < 3) continue;
+
     const norm = normalizeText(line);
-    if (noiseRe.test(norm)) continue;
-    if (!/[a-zA-ZÀ-ÿ]/.test(line)) continue;
+    if (noiseStartRe.test(norm) || noiseAnywhereRe.test(norm)) continue;
+    if (!/[a-zA-ZÀ-ÿ]{3,}/.test(line)) continue;
 
     let qty = null;
-    let nome = line;
+    let nome = '';
 
-    // Caso 1: "2x PORTA ..." ou "2 UN PORTA ..." ou "10 PORTA ..."
+    // Caso 1: "2x PORTA ..." ou "2 UN PORTA ..." ou "50 CANELETA ..."
     let m = line.match(/^(\d+(?:[.,]\d+)?)\s*(?:x|un|und|unid|p[çc]s?|m2|m²|m|kg|jogos?|dz)?\s*[-–:]?\s+(.+)$/i);
     if (m) {
       const candidateQty = Number(m[1].replace(',', '.'));
       const candidateName = m[2].trim();
-      if (Number.isFinite(candidateQty) && candidateQty > 0 && candidateName.length >= 2 && /[a-zA-ZÀ-ÿ]/.test(candidateName)) {
+      if (Number.isFinite(candidateQty) && candidateQty > 0 && candidateQty < 100000 && candidateName.length >= 3 && /[a-zA-ZÀ-ÿ]{2,}/.test(candidateName)) {
         qty = candidateQty;
         nome = candidateName;
       }
     }
 
-    // Caso 2: "PORTA MODELO H 80X2,10 - 2" ou "PORTA MODELO H 2 UN"
+    // Caso 2: "PORTA MODELO H 80X2,10 - 2" ou "ADUELA 14CM - 3 UN"
     if (qty === null) {
       m = line.match(/^(.+?)\s+(?:[-–:]\s*)?(\d+(?:[.,]\d+)?)\s*(?:un|und|unid|p[çc]s?|m2|m²|m|kg|jogos?|dz|x)?$/i);
       if (m) {
         const candidateName = m[1].replace(/[-–:,\s]+$/, '').trim();
         const candidateQty = Number(m[2].replace(',', '.'));
-        if (Number.isFinite(candidateQty) && candidateQty > 0 && candidateName.length >= 2 && /[a-zA-ZÀ-ÿ]/.test(candidateName)) {
+        if (Number.isFinite(candidateQty) && candidateQty > 0 && candidateQty < 100000 && candidateName.length >= 3 && /[a-zA-ZÀ-ÿ]{2,}/.test(candidateName)) {
           qty = candidateQty;
           nome = candidateName;
         }
       }
     }
 
-    if (qty === null) {
-      qty = 1;
-      nome = line;
-    }
+    // Só aceita linhas que tenham uma quantidade explícita (evita pegar menus/botões do sistema)
+    if (qty === null) continue;
 
     // Limpa sobras de pontuação no início/fim do nome
-    nome = nome.replace(/^[\s\-–:,.;]+|[\s\-–:,.;]+$/g, '').trim();
-    if (nome.length >= 2 && qty > 0) {
+    nome = nome.replace(/^[\s\-–:,.;()]+|[\s\-–:,.;()]+$/g, '').trim();
+    if (nome.length >= 3 && qty > 0) {
       items.push({ nomeProduto: nome, quantidade: qty });
     }
   }

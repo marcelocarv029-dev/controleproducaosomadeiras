@@ -950,12 +950,17 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
               <div class="section-title" style="margin-top:8px;">Produtos / Serviços do Termo (${draftItems.length})</div>
 
               <div style="margin-bottom:12px;">
-                <label class="btn btn-soft-blue btn-block" style="cursor:pointer;">
-                  📸 IMPORTAR PRINT DO PEDIDO (LER ITENS)
-                  <input id="trm-import-print" type="file" accept="image/*" style="display:none;" />
-                </label>
+                <div class="grid-2" style="gap:8px;">
+                  <label class="btn btn-soft-blue btn-sm" style="cursor:pointer;">
+                    📸 PRINT DO PEDIDO
+                    <input id="trm-import-print" type="file" accept="image/*" style="display:none;" />
+                  </label>
+                  <button type="button" class="btn btn-outline btn-sm" id="trm-paste-btn">
+                    📋 COLAR (CTRL+V)
+                  </button>
+                </div>
                 <div class="text-muted" style="font-size:0.76rem;font-weight:600;text-align:center;margin-top:4px;">
-                  Envia a foto/print do pedido e extrai automaticamente nome e quantidade (com opção de deletar itens).
+                  Envie um print ou cole (Ctrl+V) texto/imagem — lê apenas <strong>nome</strong> e <strong>quantidade</strong> (com opção de deletar).
                 </div>
               </div>
 
@@ -1178,36 +1183,40 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
             });
           });
 
-          document.getElementById('trm-import-print')?.addEventListener('change', async (e) => {
-            const file = e.target.files?.[0];
-            e.target.value = '';
-            if (!file) return;
+          const openImportReviewModal = ({ imageFile = null, initialText = '' }) => {
             syncHeaderFields();
-
             let parsedRows = [];
-            let rawText = '';
+            let rawText = initialText || '';
 
             openModal({
-              title: '📸 Lendo Print do Pedido',
+              title: imageFile ? '📸 Lendo Print do Pedido' : '📋 Colar Itens do Pedido',
               bodyHtml: `
-                <div id="ocr-loading" style="text-align:center;padding:18px 8px;">
+                <div id="ocr-loading" style="display:${imageFile ? 'block' : 'none'};text-align:center;padding:18px 8px;">
                   <div style="font-size:2rem;margin-bottom:8px;">🔎</div>
                   <div class="fw-800" id="ocr-status">Carregando leitor de texto...</div>
                   <div style="height:8px;border-radius:999px;background:var(--surface-alt);overflow:hidden;margin-top:12px;border:1px solid var(--border);">
                     <div id="ocr-bar" style="height:100%;width:12%;background:var(--blue);transition:width 0.2s;"></div>
                   </div>
                 </div>
-                <div id="ocr-review" style="display:none;">
-                  <p class="text-muted" style="margin:0 0 10px;font-size:0.84rem;font-weight:600;">
-                    Confira os itens lidos (nome e quantidade). Você pode editar ou deletar antes de adicionar ao termo:
+                <div id="ocr-review" style="display:${imageFile ? 'none' : 'block'};">
+                  ${!imageFile ? `
+                    <div class="field" style="margin-bottom:10px;">
+                      <label for="ocr-paste-area">Cole aqui os itens do pedido (Ctrl+V)</label>
+                      <textarea id="ocr-paste-area" class="textarea" style="min-height:84px;font-size:0.86rem;" placeholder="Ex:&#10;2x PORTA MODELO H 80X2,10&#10;50 CANELETA 15X15X25">${escapeHtml(rawText)}</textarea>
+                    </div>
+                  ` : ''}
+                  <p class="text-muted" style="margin:0 0 8px;font-size:0.84rem;font-weight:600;">
+                    Itens encontrados (<strong>nome</strong> e <strong>quantidade</strong>). Edite ou delete antes de adicionar:
                   </p>
-                  <div id="ocr-items-list" class="stack" style="gap:8px;margin-bottom:10px;max-height:46vh;overflow-y:auto;"></div>
+                  <div id="ocr-items-list" class="stack" style="gap:8px;margin-bottom:10px;max-height:42vh;overflow-y:auto;"></div>
                   <button type="button" class="btn btn-outline btn-sm btn-block" id="ocr-add-row" style="margin-bottom:10px;">+ Adicionar linha</button>
-                  <details style="margin-bottom:12px;">
-                    <summary class="text-muted" style="cursor:pointer;font-size:0.8rem;font-weight:700;">Ver / editar texto lido</summary>
-                    <textarea id="ocr-raw-text" class="textarea" style="margin-top:6px;min-height:80px;font-size:0.82rem;"></textarea>
-                    <button type="button" class="btn btn-outline btn-sm" id="ocr-reparse" style="margin-top:6px;">Reprocessar texto</button>
-                  </details>
+                  ${imageFile ? `
+                    <details style="margin-bottom:12px;">
+                      <summary class="text-muted" style="cursor:pointer;font-size:0.8rem;font-weight:700;">Ver / editar texto lido</summary>
+                      <textarea id="ocr-raw-text" class="textarea" style="margin-top:6px;min-height:80px;font-size:0.82rem;"></textarea>
+                      <button type="button" class="btn btn-outline btn-sm" id="ocr-reparse" style="margin-top:6px;">Reprocessar texto</button>
+                    </details>
+                  ` : ''}
                   <button type="button" class="btn btn-success btn-block btn-lg" id="ocr-confirm">
                     ✅ ADICIONAR ITENS AO TERMO
                   </button>
@@ -1220,11 +1229,12 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                 const revEl = document.getElementById('ocr-review');
                 const listEl = document.getElementById('ocr-items-list');
                 const rawEl = document.getElementById('ocr-raw-text');
+                const pasteArea = document.getElementById('ocr-paste-area');
 
                 const renderParsedRows = () => {
                   if (!listEl) return;
                   if (parsedRows.length === 0) {
-                    listEl.innerHTML = `<div class="empty-state" style="padding:14px;">Nenhum item detectado automaticamente. Adicione manualmente abaixo.</div>`;
+                    listEl.innerHTML = `<div class="empty-state" style="padding:12px;">Nenhum item com quantidade detectado. Cole o texto ou adicione manualmente abaixo.</div>`;
                     return;
                   }
                   listEl.innerHTML = parsedRows.map((row, idx) => `
@@ -1253,36 +1263,47 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                   });
                 };
 
-                try {
-                  const dataUrl = await compressImageFile(file, 1400);
-                  if (statusEl) statusEl.textContent = 'Analisando imagem do pedido...';
-                  if (barEl) barEl.style.width = '25%';
+                if (imageFile) {
+                  try {
+                    const dataUrl = await compressImageFile(imageFile, 1400);
+                    if (statusEl) statusEl.textContent = 'Analisando imagem do pedido...';
+                    if (barEl) barEl.style.width = '25%';
 
-                  const TesseractMod = await import('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js');
-                  const createWorker = TesseractMod.createWorker || TesseractMod.default?.createWorker;
-                  const worker = await createWorker('por', 1, {
-                    logger: (m) => {
-                      if (m?.progress != null && barEl) {
-                        barEl.style.width = `${Math.max(20, Math.round(m.progress * 100))}%`;
+                    const TesseractMod = await import('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js');
+                    const createWorker = TesseractMod.createWorker || TesseractMod.default?.createWorker;
+                    const worker = await createWorker('por', 1, {
+                      logger: (m) => {
+                        if (m?.progress != null && barEl) {
+                          barEl.style.width = `${Math.max(20, Math.round(m.progress * 100))}%`;
+                        }
+                        if (m?.status && statusEl) {
+                          statusEl.textContent = m.status === 'recognizing text' ? 'Lendo texto dos itens...' : 'Preparando leitor...';
+                        }
                       }
-                      if (m?.status && statusEl) {
-                        statusEl.textContent = m.status === 'recognizing text' ? 'Lendo texto dos itens...' : 'Preparando leitor...';
-                      }
-                    }
-                  });
-                  const ocrRes = await worker.recognize(dataUrl);
-                  await worker.terminate();
-                  rawText = ocrRes?.data?.text || '';
-                } catch {
-                  rawText = '';
-                  showToast('Não foi possível ler o print automaticamente. Você pode colar o texto ou adicionar os itens manualmente.', 'warning', 4000);
+                    });
+                    const ocrRes = await worker.recognize(dataUrl);
+                    await worker.terminate();
+                    rawText = ocrRes?.data?.text || '';
+                  } catch {
+                    rawText = '';
+                    showToast('Não foi possível ler o print automaticamente. Cole o texto ou adicione manualmente.', 'warning', 4000);
+                  }
+                  if (rawEl) rawEl.value = rawText;
+                  if (loadEl) loadEl.style.display = 'none';
+                  if (revEl) revEl.style.display = 'block';
                 }
 
                 parsedRows = parseOrderScreenshotText(rawText);
-                if (rawEl) rawEl.value = rawText;
-                if (loadEl) loadEl.style.display = 'none';
-                if (revEl) revEl.style.display = 'block';
                 renderParsedRows();
+
+                pasteArea?.addEventListener('input', () => {
+                  parsedRows = parseOrderScreenshotText(pasteArea.value);
+                  renderParsedRows();
+                });
+
+                if (pasteArea) {
+                  pasteArea.focus();
+                }
 
                 document.getElementById('ocr-add-row')?.addEventListener('click', () => {
                   parsedRows.push({ nomeProduto: '', quantidade: 1 });
@@ -1312,10 +1333,64 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                   draftItems = hasOnlyBlank ? newItems : [...draftItems, ...newItems];
                   closeModal();
                   drawForm();
-                  showToast(`✅ ${newItems.length} item(ns) importado(s) do print!`);
+                  showToast(`✅ ${newItems.length} item(ns) importado(s)!`);
                 });
               }
             });
+          };
+
+          document.getElementById('trm-import-print')?.addEventListener('change', (e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) openImportReviewModal({ imageFile: file });
+          });
+
+          document.getElementById('trm-paste-btn')?.addEventListener('click', async () => {
+            try {
+              if (navigator.clipboard?.read) {
+                const clipItems = await navigator.clipboard.read();
+                for (const ci of clipItems) {
+                  const imgType = ci.types.find((t) => t.startsWith('image/'));
+                  if (imgType) {
+                    const blob = await ci.getType(imgType);
+                    const file = new File([blob], 'print.png', { type: imgType });
+                    openImportReviewModal({ imageFile: file });
+                    return;
+                  }
+                }
+              }
+              if (navigator.clipboard?.readText) {
+                const txt = await navigator.clipboard.readText();
+                if (txt && txt.trim()) {
+                  openImportReviewModal({ initialText: txt });
+                  return;
+                }
+              }
+            } catch {
+              // navegador pediu permissão ou não suporta read(): abre modal p/ Ctrl+V manual
+            }
+            openImportReviewModal({ initialText: '' });
+          });
+
+          const termFormEl = document.getElementById('term-form');
+          termFormEl?.addEventListener('paste', (e) => {
+            const targetTag = e.target?.tagName;
+            const clip = e.clipboardData;
+            if (!clip) return;
+            const imgItem = Array.from(clip.items || []).find((i) => i.type && i.type.startsWith('image/'));
+            if (imgItem) {
+              e.preventDefault();
+              const file = imgItem.getAsFile();
+              if (file) openImportReviewModal({ imageFile: file });
+              return;
+            }
+            if (targetTag !== 'INPUT' && targetTag !== 'TEXTAREA') {
+              const txt = clip.getData('text/plain');
+              if (txt && txt.trim()) {
+                e.preventDefault();
+                openImportReviewModal({ initialText: txt });
+              }
+            }
           });
 
           document.getElementById('trm-add-item')?.addEventListener('click', () => {

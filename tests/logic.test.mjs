@@ -1224,6 +1224,12 @@ test('Marceneiro atualiza status e seleciona marceneiros direto no item do Termo
 
 test('Leitura de print de pedido (parseOrderScreenshotText) extrai nome e quantidade', () => {
   const sample = `
+    Rensoftware Balcão - CTRL+F6
+    Emissão vendedor — Ctrl+B
+    ) o1162064) [04/09/2026 138 MARC
+    Busca de produto Pesquisar a par
+    Ctrl+E Ctrl+A Ctrl+D Ctrl+P
+    Excluir item Alterar item
     PEDIDO 116585
     CLIENTE: MARIA
     2x PORTA MODELO H 80X2,10
