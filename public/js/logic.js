@@ -524,6 +524,7 @@ export function canUserExecuteSyncOp(user, opType) {
     case 'DELETE_PRODUCT':
     case 'SAVE_SETTINGS':
     case 'PURGE_DEMO_DATA':
+    case 'ARCHIVE_OLD_RECORDS':
       return false;
 
     case 'SAVE_PRODUCTION':
@@ -571,6 +572,7 @@ export function canUserExecuteSyncOp(user, opType) {
 export function computeStockBalances(db) {
   const entradasByProd = new Map();
   const saidasByProd = new Map();
+  const saldosArquivados = db?.saldosIniciaisArquivados || {};
 
   for (const e of db?.entradas || []) {
     if (!e?.produtoId) continue;
@@ -582,13 +584,15 @@ export function computeStockBalances(db) {
   }
 
   return (db?.produtos || []).map((prod) => {
+    const saldoInicial = Number(saldosArquivados[prod.id]) || 0;
     const totalEntradas = entradasByProd.get(prod.id) || 0;
     const totalSaidas = saidasByProd.get(prod.id) || 0;
-    const saldo = totalEntradas - totalSaidas;
+    const saldo = saldoInicial + totalEntradas - totalSaidas;
     const estoqueMinimo = Math.max(0, Number(prod.estoqueMinimo) || 0);
     const abaixoMinimo = prod.ativo !== false && estoqueMinimo > 0 && saldo <= estoqueMinimo;
     return {
       produto: prod,
+      saldoInicial,
       totalEntradas,
       totalSaidas,
       saldo,
@@ -596,6 +600,117 @@ export function computeStockBalances(db) {
       abaixoMinimo
     };
   });
+}
+
+export function getArchiveCutoffDate(monthsAgo = 12, refDate = new Date()) {
+  const base = getLocalDateStr(refDate);
+  const [y, m, d] = base.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1 - Number(monthsAgo || 12), d, 12, 0, 0));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+export function extractArchivableSnapshot(db, cutoffDate) {
+  const cutoff = String(cutoffDate || '').trim();
+  const empty = {
+    cutoffDate: cutoff,
+    producoes: [],
+    entradas: [],
+    saidas: [],
+    quebras: [],
+    conferencias: [],
+    divergencias: [],
+    termosProducao: [],
+    total: 0
+  };
+  if (!cutoff || !db) return empty;
+
+  const producoes = (db.producoes || []).filter(
+    (r) => r && r.data && r.data < cutoff && r.status === PROD_STATUS.ENTRADA_REALIZADA
+  );
+  const archivedProdIds = new Set(producoes.map((r) => r.id));
+
+  const entradas = (db.entradas || []).filter(
+    (e) => e && (archivedProdIds.has(e.producaoId) || (e.data && e.data < cutoff))
+  );
+  const saidas = (db.saidas || []).filter((s) => s && s.data && s.data < cutoff);
+  const quebras = (db.quebras || []).filter(
+    (q) => q && (archivedProdIds.has(q.producaoId) || (q.data && q.data < cutoff))
+  );
+  const conferencias = (db.conferencias || []).filter(
+    (c) => c && (archivedProdIds.has(c.producaoId) || (c.data && c.data < cutoff))
+  );
+  const divergencias = (db.divergencias || []).filter(
+    (d) => d && (archivedProdIds.has(d.producaoId) || (d.data && d.data < cutoff))
+  );
+
+  const readyOrderNums = new Set(
+    computeSalesOrders(db)
+      .filter((o) => o.orderStatus === 'PRONTO')
+      .map((o) => o.numeroPedido)
+  );
+  const termosProducao = (db.termosProducao || []).filter(
+    (t) => t && t.data && t.data < cutoff && (t.status === 'CANCELADO' || readyOrderNums.has(String(t.numeroPedido || '').trim()))
+  );
+
+  const total =
+    producoes.length +
+    entradas.length +
+    saidas.length +
+    quebras.length +
+    conferencias.length +
+    divergencias.length +
+    termosProducao.length;
+
+  return {
+    cutoffDate: cutoff,
+    producoes,
+    entradas,
+    saidas,
+    quebras,
+    conferencias,
+    divergencias,
+    termosProducao,
+    total
+  };
+}
+
+export function computeDatabaseHealth(db) {
+  const payloadBytes = estimateDbPayloadBytes(db);
+  const payloadKb = Math.round(payloadBytes / 1024);
+  const inlinePhotosCount = [
+    ...(db?.produtos || []).map((p) => p?.foto),
+    ...(db?.termosProducao || []).flatMap((t) => (t?.itens || []).map((it) => it?.foto))
+  ].filter((f) => typeof f === 'string' && f.startsWith('data:image/')).length;
+
+  let status = 'OK';
+  let label = '🟢 Base saudável e rápida';
+  let tone = 'green';
+  if (payloadBytes >= 3 * 1024 * 1024) {
+    status = 'CRITICAL';
+    label = '🔴 Recomendado arquivar registros antigos';
+    tone = 'red';
+  } else if (payloadBytes >= 1 * 1024 * 1024) {
+    status = 'WARN';
+    label = '🟠 Base crescendo — considere arquivar em breve';
+    tone = 'orange';
+  }
+
+  return {
+    payloadBytes,
+    payloadKb,
+    inlinePhotosCount,
+    counts: {
+      produtos: (db?.produtos || []).length,
+      producoes: (db?.producoes || []).length,
+      entradas: (db?.entradas || []).length,
+      saidas: (db?.saidas || []).length,
+      quebras: (db?.quebras || []).length,
+      termos: (db?.termosProducao || []).length
+    },
+    status,
+    label,
+    tone
+  };
 }
 
 export function computeOrdersSummary(db, allowedSectors = null) {
@@ -2167,6 +2282,74 @@ export function applySyncOp(db, op) {
     case 'PURGE_DEMO_DATA': {
       purgeDemoData(db);
       addAuditLog(db, 'sistema', 'demo', 'PURGE_DEMO', actorId, actorName, null, { limpo: true });
+      break;
+    }
+
+    case 'ARCHIVE_OLD_RECORDS': {
+      const cutoffDate = String(p.cutoffDate || '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(cutoffDate)) {
+        return { ok: false, error: 'Data de corte inválida para arquivamento.' };
+      }
+
+      const snap = extractArchivableSnapshot(db, cutoffDate);
+      if (snap.total === 0) {
+        return { ok: false, error: 'Nenhum registro concluído anterior a esta data para arquivar.' };
+      }
+
+      // Preserva exatamente o saldo líquido das entradas/saídas arquivadas
+      db.saldosIniciaisArquivados = db.saldosIniciaisArquivados || {};
+      for (const e of snap.entradas) {
+        if (!e?.produtoId) continue;
+        db.saldosIniciaisArquivados[e.produtoId] =
+          (Number(db.saldosIniciaisArquivados[e.produtoId]) || 0) + (Number(e.quantidade) || 0);
+      }
+      for (const s of snap.saidas) {
+        if (!s?.produtoId) continue;
+        db.saldosIniciaisArquivados[s.produtoId] =
+          (Number(db.saldosIniciaisArquivados[s.produtoId]) || 0) - (Number(s.quantidade) || 0);
+      }
+
+      const rmProd = new Set(snap.producoes.map((x) => x.id));
+      const rmEnt = new Set(snap.entradas.map((x) => x.id));
+      const rmSai = new Set(snap.saidas.map((x) => x.id));
+      const rmQbr = new Set(snap.quebras.map((x) => x.id));
+      const rmConf = new Set(snap.conferencias.map((x) => x.id));
+      const rmDiv = new Set(snap.divergencias.map((x) => x.id));
+      const rmTrm = new Set(snap.termosProducao.map((x) => x.id));
+
+      db.producoes = (db.producoes || []).filter((x) => !rmProd.has(x.id));
+      db.entradas = (db.entradas || []).filter((x) => !rmEnt.has(x.id));
+      db.saidas = (db.saidas || []).filter((x) => !rmSai.has(x.id));
+      db.quebras = (db.quebras || []).filter((x) => !rmQbr.has(x.id));
+      db.conferencias = (db.conferencias || []).filter((x) => !rmConf.has(x.id));
+      db.divergencias = (db.divergencias || []).filter((x) => !rmDiv.has(x.id));
+      db.termosProducao = (db.termosProducao || []).filter((x) => !rmTrm.has(x.id));
+
+      db.ultimoArquivamento = {
+        cutoffDate,
+        totalArquivados: snap.total,
+        em: new Date().toISOString(),
+        por: actorName
+      };
+
+      addAuditLog(db, 'sistema', 'arquivo', 'ARQUIVAR_ANTIGOS', actorId, actorName, null, {
+        cutoffDate,
+        producoes: snap.producoes.length,
+        entradas: snap.entradas.length,
+        saidas: snap.saidas.length,
+        quebras: snap.quebras.length,
+        termos: snap.termosProducao.length
+      });
+
+      result.archived = {
+        cutoffDate,
+        total: snap.total,
+        producoes: snap.producoes.length,
+        entradas: snap.entradas.length,
+        saidas: snap.saidas.length,
+        quebras: snap.quebras.length,
+        termos: snap.termosProducao.length
+      };
       break;
     }
 

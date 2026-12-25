@@ -19,6 +19,9 @@ import {
   parseOrderScreenshotText,
   parseBulkProductsText,
   computeStockBalances,
+  computeDatabaseHealth,
+  getArchiveCutoffDate,
+  extractArchivableSnapshot,
   computeBreakageRanking,
   formatMarceneiros,
   parseVoiceProduction,
@@ -1376,4 +1379,104 @@ test('Auditoria de segurança: restaurar backup preserva senhas, DELETE_PRODUCT 
   assert.equal(canUserExecuteSyncOp(vendedor, 'REGISTER_STOCK_EXIT'), true);
   assert.equal(canUserExecuteSyncOp(vendedor, 'SAVE_PRODUCTION_TERM'), true);
   assert.equal(canUserExecuteSyncOp(vendedor, 'DELETE_STOCK_EXIT'), false);
+  assert.equal(canUserExecuteSyncOp(vendedor, 'ARCHIVE_OLD_RECORDS'), false);
+});
+
+test('Banco de longo prazo: arquivamento remove antigos concluídos, mantém pendentes e preserva saldo exato', () => {
+  const db = createInitialDatabase();
+  db.produtos.push({
+    id: 'prd_arch_1',
+    nome: 'Canaleta Arch',
+    setor: SECTORS.PRE_MOLDADOS,
+    unidade: 'UN',
+    estoqueMinimo: 10,
+    ativo: true,
+    foto: ''
+  });
+
+  // Produção antiga concluída (deve arquivar)
+  db.producoes.push({
+    id: 'prod_old_done',
+    produtoId: 'prd_arch_1',
+    setor: SECTORS.PRE_MOLDADOS,
+    quantidade: 100,
+    quantidadeQuebrada: 0,
+    quantidadeAproveitavel: 100,
+    data: '2025-01-10',
+    hora: '08:00',
+    status: PROD_STATUS.ENTRADA_REALIZADA
+  });
+  db.entradas.push({
+    id: 'ent_old_1',
+    produtoId: 'prd_arch_1',
+    producaoId: 'prod_old_done',
+    quantidade: 100,
+    data: '2025-01-10',
+    hora: '09:00'
+  });
+  db.saidas.push({
+    id: 'sai_old_1',
+    produtoId: 'prd_arch_1',
+    quantidade: 30,
+    data: '2025-02-01',
+    hora: '10:00'
+  });
+
+  // Produção antiga PENDENTE (NÃO deve arquivar)
+  db.producoes.push({
+    id: 'prod_old_pend',
+    produtoId: 'prd_arch_1',
+    setor: SECTORS.PRE_MOLDADOS,
+    quantidade: 20,
+    quantidadeQuebrada: 0,
+    quantidadeAproveitavel: 20,
+    data: '2025-01-15',
+    hora: '08:00',
+    status: PROD_STATUS.PRODUZIDO
+  });
+
+  // Entrada recente (NÃO deve arquivar)
+  db.entradas.push({
+    id: 'ent_new_1',
+    produtoId: 'prd_arch_1',
+    producaoId: 'prod_new',
+    quantidade: 15,
+    data: '2026-12-20',
+    hora: '10:00'
+  });
+
+  // Saldo antes = 100 - 30 + 15 = 85
+  assert.equal(computeStockBalances(db)[0].saldo, 85);
+
+  const cutoff = getArchiveCutoffDate(12, new Date('2026-12-25T15:00:00Z'));
+  assert.equal(cutoff, '2025-12-25');
+
+  const snap = extractArchivableSnapshot(db, cutoff);
+  assert.equal(snap.producoes.length, 1);
+  assert.equal(snap.entradas.length, 1);
+  assert.equal(snap.saidas.length, 1);
+
+  const res = applySyncOp(db, {
+    opId: 'op_arch_1',
+    type: 'ARCHIVE_OLD_RECORDS',
+    actorId: 'usr_admin',
+    actorName: 'Admin',
+    payload: { cutoffDate: cutoff }
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.archived.total, 3);
+
+  // Pendente e recente continuam lá
+  assert.equal(db.producoes.length, 1);
+  assert.equal(db.producoes[0].id, 'prod_old_pend');
+  assert.equal(db.entradas.length, 1);
+  assert.equal(db.saidas.length, 0);
+
+  // Saldo continua EXATAMENTE 85! (70 arquivado + 15 recente)
+  const bal = computeStockBalances(db)[0];
+  assert.equal(bal.saldoInicial, 70);
+  assert.equal(bal.saldo, 85);
+
+  const health = computeDatabaseHealth(db);
+  assert.equal(health.status, 'OK');
 });

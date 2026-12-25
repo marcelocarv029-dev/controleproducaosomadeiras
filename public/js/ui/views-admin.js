@@ -6,6 +6,9 @@ import {
   ROLE_LABELS,
   UNITS,
   computeProductionSummary,
+  computeDatabaseHealth,
+  getArchiveCutoffDate,
+  extractArchivableSnapshot,
   estimateDbPayloadBytes,
   parseBulkProductsText,
   getRecordProduct
@@ -660,7 +663,8 @@ export function renderCorrectionAndAuditView({ db, onMutate }) {
 
 export function renderSettingsView({ db, navigate, onSyncNow, onRestoreBackup, onMutate }) {
   const metas = db.config?.metasDiarias || { PRE_MOLDADOS: 0, MARCENARIA: 0 };
-  const payloadKb = Math.round(estimateDbPayloadBytes(db) / 1024);
+  const health = computeDatabaseHealth(db);
+  const lastArch = db.ultimoArquivamento || null;
 
   return {
     html: `
@@ -710,9 +714,51 @@ export function renderSettingsView({ db, navigate, onSyncNow, onRestoreBackup, o
           </button>
 
           <div class="card" style="margin-top:8px;">
+            <h3 style="margin:0 0 8px;font-size:1.05rem;font-weight:800;">🗄️ BANCO DE DADOS &amp; LONGO PRAZO</h3>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+              ${renderStatusPill(health.tone, health.label)}
+              <span style="font-size:0.86rem;font-weight:800;color:var(--text);">
+                Tamanho: ${health.payloadKb >= 1024 ? `${(health.payloadKb / 1024).toFixed(2)} MB` : `${health.payloadKb} KB`}
+              </span>
+            </div>
+
+            <div class="grid-2" style="gap:6px;margin-bottom:12px;font-size:0.8rem;font-weight:700;color:var(--text-muted);">
+              <div>Produtos: <strong style="color:var(--text);">${health.counts.produtos}</strong></div>
+              <div>Produções: <strong style="color:var(--text);">${health.counts.producoes}</strong></div>
+              <div>Entradas: <strong style="color:var(--text);">${health.counts.entradas}</strong></div>
+              <div>Saídas/Vendas: <strong style="color:var(--text);">${health.counts.saidas}</strong></div>
+              <div>Quebras: <strong style="color:var(--text);">${health.counts.quebras}</strong></div>
+              <div>Termos: <strong style="color:var(--text);">${health.counts.termos}</strong></div>
+            </div>
+
+            ${health.inlinePhotosCount > 0 ? `
+              <div style="background:var(--amber-bg);border:1px solid #FCD34D;color:var(--amber);border-radius:10px;padding:8px 10px;font-size:0.8rem;font-weight:700;margin-bottom:10px;">
+                ⚠️ ${health.inlinePhotosCount} foto(s) salvas dentro do JSON (inline). Confirme se o bucket público <code>product-photos</code> está ativo no Supabase Storage.
+              </div>
+            ` : ''}
+
+            <div class="field" style="margin-bottom:8px;">
+              <label for="cfg-archive-months">Arquivar registros concluídos com mais de:</label>
+              <select id="cfg-archive-months" class="select">
+                <option value="12" selected>12 meses (recomendado)</option>
+                <option value="6">6 meses</option>
+                <option value="24">24 meses</option>
+              </select>
+            </div>
+            <div id="cfg-archive-preview" style="font-size:0.82rem;font-weight:700;color:var(--text-muted);margin-bottom:10px;"></div>
+            <button type="button" class="btn btn-soft-amber btn-block" id="cfg-archive-btn">
+              📦 BAIXAR ARQUIVO E LIMPAR ANTIGOS
+            </button>
+            <div style="font-size:0.76rem;color:var(--text-muted);font-weight:600;margin-top:6px;">
+              O arquivo JSON é baixado automaticamente antes da limpeza. <strong>O saldo atual de estoque é preservado 100%</strong> e produções pendentes nunca são removidas.
+              ${lastArch ? `<br/>Último arquivamento: ${new Date(lastArch.em).toLocaleDateString('pt-BR')} (${lastArch.totalArquivados} registro(s), corte ${formatDateBR(lastArch.cutoffDate)}).` : ''}
+            </div>
+          </div>
+
+          <div class="card" style="margin-top:8px;">
             <h3 style="margin:0 0 8px;font-size:1.05rem;font-weight:800;">💾 BACKUP E RESTAURAÇÃO</h3>
             <p class="text-muted" style="margin:0 0 12px;font-size:0.88rem;font-weight:600;">
-              Salve uma cópia completa de segurança ou restaure um arquivo JSON anterior. Base atual: <strong>${payloadKb} KB</strong>.
+              Salve uma cópia completa de segurança ou restaure um arquivo JSON anterior. Base atual: <strong>${health.payloadKb} KB</strong>.
             </p>
             <div class="stack">
               <button type="button" class="btn btn-success btn-block" id="cfg-backup">
@@ -763,6 +809,60 @@ export function renderSettingsView({ db, navigate, onSyncNow, onRestoreBackup, o
               } else {
                 showToast(res.error || 'Erro ao limpar dados fakes', 'error');
               }
+            }
+          }
+        });
+      });
+
+      const archSel = document.getElementById('cfg-archive-months');
+      const archPrev = document.getElementById('cfg-archive-preview');
+      const archBtn = document.getElementById('cfg-archive-btn');
+
+      const updateArchivePreview = () => {
+        const months = Number(archSel?.value) || 12;
+        const cutoff = getArchiveCutoffDate(months);
+        const snap = extractArchivableSnapshot(db, cutoff);
+        if (archPrev) {
+          archPrev.textContent = snap.total === 0
+            ? `Nenhum registro concluído anterior a ${formatDateBR(cutoff)}.`
+            : `${snap.total} registro(s) anterior(es) a ${formatDateBR(cutoff)} podem ser arquivados (${snap.producoes.length} prod., ${snap.entradas.length} entr., ${snap.saidas.length} saídas, ${snap.termosProducao.length} termos).`;
+        }
+        if (archBtn) {
+          archBtn.disabled = snap.total === 0;
+        }
+      };
+
+      archSel?.addEventListener('change', updateArchivePreview);
+      updateArchivePreview();
+
+      archBtn?.addEventListener('click', () => {
+        const months = Number(archSel?.value) || 12;
+        const cutoff = getArchiveCutoffDate(months);
+        const snap = extractArchivableSnapshot(db, cutoff);
+        if (snap.total === 0) {
+          showToast('Nenhum registro antigo para arquivar.', 'warning');
+          return;
+        }
+        confirmDangerousAction({
+          title: '📦 Arquivar Registros Antigos',
+          message: `Um arquivo JSON com ${snap.total} registro(s) anterior(es) a ${formatDateBR(cutoff)} será baixado e esses itens serão removidos da base ativa. O saldo atual de estoque será mantido intacto. Continuar?`,
+          confirmLabel: 'Baixar e Arquivar',
+          onConfirm: async () => {
+            // Baixa arquivo JSON completo antes de arquivar
+            const blob = new Blob([JSON.stringify(snap, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `arquivo-somadeiras-ate-${cutoff}.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+
+            const res = await onMutate('ARCHIVE_OLD_RECORDS', { cutoffDate: cutoff });
+            if (res.ok) {
+              await onSyncNow();
+              showToast(`✅ ${res.archived.total} registro(s) arquivado(s) com saldo preservado!`);
+            } else {
+              showToast(res.error || 'Erro ao arquivar registros', 'error');
             }
           }
         });

@@ -8,6 +8,12 @@
       "includeFiles": "public/js/**"
     }
   },
+  "crons": [
+    {
+      "path": "/api/health?ping=1",
+      "schedule": "0 12 * * *"
+    }
+  ],
   "headers": [
     {
       "source": "/sw.js",
