@@ -7,6 +7,7 @@ import {
   UNITS,
   computeProductionSummary,
   estimateDbPayloadBytes,
+  parseBulkProductsText,
   getRecordProduct
 } from '../logic.js';
 import {
@@ -128,6 +129,111 @@ export function renderProductsView({ db, onMutate }) {
     });
   };
 
+  const openBulkProductsModal = () => {
+    const defaultSector = sectorFilter === SECTORS.PRE_MOLDADOS ? SECTORS.PRE_MOLDADOS : SECTORS.MARCENARIA;
+    openModal({
+      title: '📋 Cadastrar Vários Produtos',
+      bodyHtml: `
+        <form id="bulk-prod-form">
+          <p class="text-muted" style="margin:0 0 10px;font-size:0.86rem;font-weight:600;">
+            Copie a lista do <strong>Bloco de Notas</strong> (um produto por linha) e cole abaixo. Depois você pode editar qualquer item para incluir a foto se quiser.
+          </p>
+
+          <div class="grid-2">
+            <div class="field">
+              <label for="bp-setor">Setor dos produtos</label>
+              <select id="bp-setor" class="select">
+                <option value="${SECTORS.MARCENARIA}" ${defaultSector === SECTORS.MARCENARIA ? 'selected' : ''}>🪵 Marcenaria</option>
+                <option value="${SECTORS.PRE_MOLDADOS}" ${defaultSector === SECTORS.PRE_MOLDADOS ? 'selected' : ''}>🧱 Pré-Moldados</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="bp-un">Unidade padrão</label>
+              <select id="bp-un" class="select">
+                ${UNITS.map((u) => `<option value="${u}" ${u === 'UN' ? 'selected' : ''}>${u}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="bp-text">Lista de produtos (1 por linha)</label>
+            <textarea id="bp-text" class="textarea" style="min-height:170px;font-size:0.9rem;line-height:1.45;" placeholder="Exemplo:&#10;PORTA MODELO H 80X2,10&#10;ADUELA 14CM&#10;ALISAR 7CM ; M&#10;CANELETA 15X15X25" required autofocus></textarea>
+          </div>
+
+          <div id="bp-preview" style="margin-bottom:12px;font-size:0.84rem;font-weight:700;color:var(--text-muted);">
+            0 produto(s) pronto(s) para cadastrar
+          </div>
+
+          <button type="submit" class="btn btn-success btn-block btn-lg" id="bp-submit-btn">
+            💾 CADASTRAR TODOS
+          </button>
+        </form>
+      `,
+      onMount: () => {
+        const setorEl = document.getElementById('bp-setor');
+        const unEl = document.getElementById('bp-un');
+        const txtEl = document.getElementById('bp-text');
+        const prevEl = document.getElementById('bp-preview');
+        const submitBtn = document.getElementById('bp-submit-btn');
+
+        const updatePreview = () => {
+          const setor = setorEl?.value || SECTORS.MARCENARIA;
+          const un = unEl?.value || 'UN';
+          const parsed = parseBulkProductsText(txtEl?.value || '', un);
+          const existingNames = new Set(
+            (db.produtos || [])
+              .filter((p) => p.setor === setor)
+              .map((p) => String(p.nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim())
+          );
+          let dupCount = 0;
+          for (const it of parsed) {
+            const k = it.nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+            if (existingNames.has(k)) dupCount += 1;
+          }
+          const newCount = Math.max(0, parsed.length - dupCount);
+          if (prevEl) {
+            prevEl.innerHTML = parsed.length === 0
+              ? '0 produto(s) pronto(s) para cadastrar'
+              : `<span style="color:var(--green);">✅ ${newCount} novo(s) produto(s)</span>${dupCount > 0 ? ` • <span style="color:var(--amber);">${dupCount} já cadastrado(s) (serão ignorados)</span>` : ''}`;
+          }
+          if (submitBtn) {
+            submitBtn.textContent = newCount > 0 ? `💾 CADASTRAR TODOS (${newCount})` : '💾 CADASTRAR TODOS';
+          }
+        };
+
+        setorEl?.addEventListener('change', updatePreview);
+        unEl?.addEventListener('change', updatePreview);
+        txtEl?.addEventListener('input', updatePreview);
+        txtEl?.focus();
+
+        document.getElementById('bulk-prod-form')?.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const setor = setorEl?.value || SECTORS.MARCENARIA;
+          const un = unEl?.value || 'UN';
+          const parsed = parseBulkProductsText(txtEl?.value || '', un);
+          if (parsed.length === 0) {
+            showToast('Cole pelo menos um produto (um por linha).', 'warning');
+            return;
+          }
+          const res = await onMutate('SAVE_PRODUCTS_BULK', {
+            setor,
+            unidadePadrao: un,
+            itens: parsed
+          });
+          if (res.ok) {
+            closeModal();
+            const msg = res.skippedCount > 0
+              ? `✅ ${res.createdCount} produto(s) cadastrado(s)! (${res.skippedCount} duplicado(s) ignorado(s))`
+              : `✅ ${res.createdCount} produto(s) cadastrado(s)!`;
+            showToast(msg, 'success', 3500);
+          } else {
+            showToast(res.error || 'Erro ao cadastrar em lote', 'error');
+          }
+        });
+      }
+    });
+  };
+
   return {
     html: `
       <div class="main-content">
@@ -136,7 +242,10 @@ export function renderProductsView({ db, onMutate }) {
             <h1 class="page-title">🏷️ PRODUTOS</h1>
             <div class="page-date">Cadastro visual de Pré-Moldados e Marcenaria</div>
           </div>
-          <button type="button" class="btn btn-primary" id="btn-new-product">+ NOVO PRODUTO</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-soft-blue" id="btn-bulk-products">📋 CADASTRAR VÁRIOS</button>
+            <button type="button" class="btn btn-primary" id="btn-new-product">+ NOVO PRODUTO</button>
+          </div>
         </div>
 
         <div class="chip-row" id="prd-sec-chips">
@@ -150,6 +259,7 @@ export function renderProductsView({ db, onMutate }) {
     `,
     mount: () => {
       document.getElementById('btn-new-product')?.addEventListener('click', () => openProductForm(null));
+      document.getElementById('btn-bulk-products')?.addEventListener('click', openBulkProductsModal);
 
       const gridEl = document.getElementById('prd-grid');
 
@@ -159,7 +269,9 @@ export function renderProductsView({ db, onMutate }) {
           const used = db.producoes.some((r) => r.produtoId === p.id);
           return `
             <div class="board-card" style="${p.ativo === false ? 'opacity:0.65;' : ''}">
-              <img src="${p.foto}" alt="${escapeHtml(p.nome)}" class="product-photo-md" />
+              ${p.foto
+                ? `<img src="${p.foto}" alt="${escapeHtml(p.nome)}" class="product-photo-md" />`
+                : `<div class="product-photo-md" style="display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--text-muted);font-size:0.82rem;font-weight:700;gap:4px;"><span style="font-size:1.6rem;">📷</span><span>Sem foto (clique em Editar)</span></div>`}
               <div class="row-between">
                 <div class="fw-800" style="font-size:1.05rem;">${escapeHtml(p.nome)}</div>
                 ${p.ativo === false ? renderStatusPill('red', 'INATIVO') : renderStatusPill('green', 'ATIVO')}

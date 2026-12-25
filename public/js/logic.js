@@ -820,6 +820,49 @@ export function parseOrderScreenshotText(rawText) {
   return items;
 }
 
+/**
+ * Converte texto colado do bloco de notas (1 produto por linha) em lista de produtos para cadastro em lote.
+ * Suporta opcionalmente "NOME ; UN" ou "NOME | UN" (ex.: "PORTA 80X2,10 ; UN").
+ */
+export function parseBulkProductsText(rawText, defaultUnit = 'UN') {
+  const unitSet = new Set(UNITS.map((u) => normalizeText(u)));
+  const seen = new Set();
+  const items = [];
+
+  for (const rawLine of String(rawText || '').split(/\r?\n/)) {
+    let line = rawLine
+      .replace(/^[\s\-•*·▪►]+/, '')
+      .replace(/^\d+\s*[.)]\s+/, '')
+      .trim();
+    if (!line) continue;
+
+    let nome = line;
+    let unidade = defaultUnit || 'UN';
+
+    if (/[;|]/.test(line)) {
+      const parts = line.split(/[;|]/).map((x) => x.trim()).filter(Boolean);
+      if (parts.length >= 2) {
+        const lastNorm = normalizeText(parts[parts.length - 1]);
+        if (unitSet.has(lastNorm)) {
+          const matchedUnit = UNITS.find((u) => normalizeText(u) === lastNorm);
+          if (matchedUnit) unidade = matchedUnit;
+          nome = parts.slice(0, -1).join(' ').trim();
+        } else {
+          nome = parts.join(' ').trim();
+        }
+      }
+    }
+
+    if (!nome) continue;
+    const key = normalizeText(nome);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    items.push({ nome, unidade });
+  }
+
+  return items;
+}
+
 export function computeBreakageRanking(producoes = [], quebras = [], produtos = []) {
   const prodMap = new Map((produtos || []).map((p) => [p.id, p]));
   const byProd = new Map();
@@ -1883,6 +1926,65 @@ export function applySyncOp(db, op) {
         addAuditLog(db, 'produto', novo.id, 'CRIAR', actorId, actorName, null, { nome: novo.nome, codigo: novo.codigo });
         result.produto = novo;
       }
+      break;
+    }
+
+    case 'SAVE_PRODUCTS_BULK': {
+      const setor = p.setor === SECTORS.PRE_MOLDADOS ? SECTORS.PRE_MOLDADOS : SECTORS.MARCENARIA;
+      const unidadePadrao = UNITS.includes(p.unidadePadrao) ? p.unidadePadrao : 'UN';
+      const estoqueMin = Math.max(0, Number(p.estoqueMinimo) || 0);
+      const rawItens = Array.isArray(p.itens) ? p.itens : [];
+      if (rawItens.length === 0) {
+        return { ok: false, error: 'Cole pelo menos um produto (um por linha).' };
+      }
+
+      const existingKeys = new Set(
+        (db.produtos || [])
+          .filter((x) => x.setor === setor)
+          .map((x) => normalizeText(x.nome))
+      );
+
+      const created = [];
+      let skippedCount = 0;
+
+      for (const it of rawItens) {
+        const nome = String(it?.nome || '').trim();
+        if (!nome) continue;
+        const norm = normalizeText(nome);
+        if (!norm || existingKeys.has(norm)) {
+          skippedCount += 1;
+          continue;
+        }
+        const unidade = UNITS.includes(it?.unidade) ? it.unidade : unidadePadrao;
+        const novo = {
+          id: it?.id || generateId('prd'),
+          nome,
+          setor,
+          unidade,
+          codigo: generateNextProductCode(db.produtos, setor),
+          descricao: '',
+          estoqueMinimo: estoqueMin,
+          foto: '',
+          ativo: true,
+          criadoEm: new Date().toISOString()
+        };
+        db.produtos.push(novo);
+        existingKeys.add(norm);
+        created.push(novo);
+      }
+
+      if (created.length === 0) {
+        return { ok: false, error: 'Todos os produtos informados já estão cadastrados neste setor.' };
+      }
+
+      addAuditLog(db, 'produto', `lote_${created.length}`, 'CRIAR_LOTE', actorId, actorName, null, {
+        setor,
+        criados: created.length,
+        ignoradosDuplicados: skippedCount
+      });
+      result.produtos = created;
+      result.createdCount = created.length;
+      result.skippedCount = skippedCount;
       break;
     }
 

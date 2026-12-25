@@ -17,6 +17,7 @@ import {
   computeOrdersSummary,
   computeSalesOrders,
   parseOrderScreenshotText,
+  parseBulkProductsText,
   computeStockBalances,
   computeBreakageRanking,
   formatMarceneiros,
@@ -1242,4 +1243,52 @@ test('Leitura de print de pedido (parseOrderScreenshotText) extrai nome e quanti
   assert.deepEqual(items[0], { nomeProduto: 'PORTA MODELO H 80X2,10', quantidade: 2 });
   assert.deepEqual(items[1], { nomeProduto: 'CANELETA 15X15X25', quantidade: 50 });
   assert.deepEqual(items[2], { nomeProduto: 'ADUELA 14CM', quantidade: 3 });
+});
+
+test('Cadastro de vários produtos em lote (parseBulkProductsText + SAVE_PRODUCTS_BULK)', () => {
+  const db = createInitialDatabase();
+  const text = `
+    - PORTA MODELO H 80X2,10
+    1. ADUELA 14CM
+    ALISAR 7CM ; M
+    porta modelo h 80x2,10
+    CANELETA 15X15X25
+  `;
+  const parsed = parseBulkProductsText(text, 'UN');
+  assert.equal(parsed.length, 4);
+  assert.deepEqual(parsed[0], { nome: 'PORTA MODELO H 80X2,10', unidade: 'UN' });
+  assert.deepEqual(parsed[1], { nome: 'ADUELA 14CM', unidade: 'UN' });
+  assert.deepEqual(parsed[2], { nome: 'ALISAR 7CM', unidade: 'M' });
+  assert.deepEqual(parsed[3], { nome: 'CANELETA 15X15X25', unidade: 'UN' });
+
+  const r1 = applySyncOp(db, {
+    opId: 'op_bulk_1',
+    type: 'SAVE_PRODUCTS_BULK',
+    actorId: 'usr_admin',
+    actorName: 'Admin',
+    payload: { setor: SECTORS.MARCENARIA, unidadePadrao: 'UN', itens: parsed }
+  });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.createdCount, 4);
+  assert.equal(db.produtos.length, 4);
+  assert.equal(db.produtos[0].codigo, 'MC001');
+  assert.equal(db.produtos[3].codigo, 'MC004');
+  assert.equal(db.produtos[0].foto, '');
+
+  // Reenviar inclui 1 existente e 1 novo -> só cadastra o novo
+  const r2 = applySyncOp(db, {
+    opId: 'op_bulk_2',
+    type: 'SAVE_PRODUCTS_BULK',
+    actorId: 'usr_admin',
+    actorName: 'Admin',
+    payload: {
+      setor: SECTORS.MARCENARIA,
+      unidadePadrao: 'UN',
+      itens: [{ nome: 'ADUELA 14CM', unidade: 'UN' }, { nome: 'JANELA 1,20X1,00', unidade: 'UN' }]
+    }
+  });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.createdCount, 1);
+  assert.equal(r2.skippedCount, 1);
+  assert.equal(db.produtos.length, 5);
 });
