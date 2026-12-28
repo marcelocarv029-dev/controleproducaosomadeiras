@@ -18,6 +18,7 @@ import {
   parseOrderScreenshotText,
   canAccessModule,
   canManageTerms,
+  canDeleteTerm,
   canUndoStockExit,
   getMarceneirosList,
   getMoveisFavoriteProducts,
@@ -259,6 +260,7 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
 
   const canAccessSalesPanel = canAccessModule(user, 'vendedor');
   const canManage = canManageTerms(user);
+  const canDeleteAnyTerm = canDeleteTerm(user);
   const canUndoExit = canUndoStockExit(user);
   if (!canAccessSalesPanel) {
     activeTab = 'termos';
@@ -882,6 +884,9 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                     <button type="button" class="btn btn-outline btn-sm btn-edit-trm" data-id="${t.id}">✏️ Editar</button>
                     <button type="button" class="btn btn-outline btn-sm btn-cancel-trm" data-id="${t.id}" style="color:var(--red);border-color:#FCA5A5;">Cancelar</button>
                   ` : ''}
+                  ${canDeleteAnyTerm ? `
+                    <button type="button" class="btn btn-danger btn-sm btn-del-trm" data-id="${t.id}">🗑️ Excluir</button>
+                  ` : ''}
                 </div>
               </div>
             `;
@@ -917,6 +922,25 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                   const res = await onMutate('CANCEL_PRODUCTION_TERM', { termoId: btn.dataset.id });
                   if (res.ok) showToast('Termo cancelado.');
                   else showToast(res.error || 'Erro ao cancelar', 'error');
+                }
+              });
+            });
+          });
+
+          listEl.querySelectorAll('.btn-del-trm').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const found = allTerms.find((t) => t.id === btn.dataset.id);
+              confirmDangerousAction({
+                title: 'Excluir Termo Definitivamente',
+                message: `Deseja excluir permanentemente o Termo do Pedido #${found?.numeroPedido || ''} (${found?.cliente || ''})? Esta ação removerá o termo da lista.`,
+                confirmLabel: 'Excluir Definitivamente',
+                onConfirm: async () => {
+                  const res = await onMutate('DELETE_PRODUCTION_TERM', {
+                    termoId: btn.dataset.id,
+                    motivo: 'Excluído pelo Administrador'
+                  });
+                  if (res.ok) showToast('🗑️ Termo excluído definitivamente!');
+                  else showToast(res.error || 'Erro ao excluir termo', 'error');
                 }
               });
             });

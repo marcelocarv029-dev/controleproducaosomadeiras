@@ -275,6 +275,10 @@ export function canManageTerms(user) {
   return Boolean(user && (user.perfil === ROLES.ADMIN || user.perfil === ROLES.PATRAO || user.perfil === ROLES.VENDEDOR));
 }
 
+export function canDeleteTerm(user) {
+  return Boolean(user && user.perfil === ROLES.ADMIN);
+}
+
 export function canUndoStockExit(user) {
   return Boolean(user && (user.perfil === ROLES.ADMIN || user.perfil === ROLES.PATRAO || user.perfil === ROLES.CONFERENCIA));
 }
@@ -526,6 +530,7 @@ export function canUserExecuteSyncOp(user, opType) {
     case 'SAVE_SETTINGS':
     case 'PURGE_DEMO_DATA':
     case 'ARCHIVE_OLD_RECORDS':
+    case 'DELETE_PRODUCTION_TERM':
       return false;
 
     case 'SAVE_PRODUCTION':
@@ -2634,6 +2639,25 @@ export function applySyncOp(db, op) {
       termo.motivoCancelamento = String(p.motivo || 'Cancelado pelo vendedor').trim();
       addAuditLog(db, 'termo', termo.id, 'CANCELAR_TERMO', actorId, actorName, prev, { status: 'CANCELADO' }, termo.motivoCancelamento);
       result.termo = termo;
+      break;
+    }
+
+    case 'DELETE_PRODUCTION_TERM': {
+      if (actorUser && actorUser.perfil !== ROLES.ADMIN) {
+        return { ok: false, error: 'Apenas o Administrador pode excluir termos definitivamente.' };
+      }
+      db.termosProducao = db.termosProducao || [];
+      const idx = db.termosProducao.findIndex((t) => t.id === p.termoId);
+      if (idx === -1) return { ok: false, error: 'Termo de produção não encontrado.' };
+      const removed = db.termosProducao.splice(idx, 1)[0];
+      db.notificacoes = (db.notificacoes || []).filter((n) => n.refId !== removed.id);
+      addAuditLog(db, 'termo', removed.id, 'EXCLUIR_TERMO', actorId, actorName, {
+        cliente: removed.cliente,
+        numeroPedido: removed.numeroPedido,
+        status: removed.status,
+        itensCount: (removed.itens || []).length
+      }, null, p.motivo || 'Termo excluído definitivamente pelo Administrador');
+      result.deletedId = removed.id;
       break;
     }
 

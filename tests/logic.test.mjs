@@ -36,6 +36,7 @@ import {
   canUserExecuteSyncOp,
   canAccessModule,
   canManageTerms,
+  canDeleteTerm,
   canUndoStockExit,
   canEditEntry,
   canRegisterProduction,
@@ -1560,4 +1561,83 @@ test('Filtro com % (porcentagem) na pesquisa de produtos (ex: porta%80)', () => 
   const r4 = filterProductsWithWildcard(produtos, 'canaleta 14');
   assert.equal(r4.length, 1);
   assert.equal(r4[0].id, '5');
+});
+
+test('Administrador pode excluir qualquer Termo de Produção (ABERTO ou CANCELADO)', () => {
+  const db = createInitialDatabase();
+  const admin = db.usuarios.find((u) => u.perfil === ROLES.ADMIN);
+  const vendedor = { id: 'usr_v_test', nome: 'Vendedor', perfil: ROLES.VENDEDOR, ativo: true };
+
+  assert.equal(canDeleteTerm(admin), true);
+  assert.equal(canDeleteTerm(vendedor), false);
+  assert.equal(canUserExecuteSyncOp(admin, 'DELETE_PRODUCTION_TERM'), true);
+  assert.equal(canUserExecuteSyncOp(vendedor, 'DELETE_PRODUCTION_TERM'), false);
+
+  const t1 = applySyncOp(db, {
+    opId: 'op_trm_d1',
+    type: 'SAVE_PRODUCTION_TERM',
+    actorId: admin.id,
+    actorName: admin.nome,
+    payload: {
+      cliente: 'TESTE 1',
+      numeroPedido: '11111',
+      prazo: '2027-01-05',
+      itens: [{ nomeProduto: 'PORTA TESTE', setor: SECTORS.MARCENARIA, quantidade: 1, unidade: 'UN' }]
+    }
+  });
+  const t2 = applySyncOp(db, {
+    opId: 'op_trm_d2',
+    type: 'SAVE_PRODUCTION_TERM',
+    actorId: admin.id,
+    actorName: admin.nome,
+    payload: {
+      cliente: 'TESTE 2',
+      numeroPedido: '22222',
+      prazo: '2027-01-06',
+      itens: [{ nomeProduto: 'ADUELA TESTE', setor: SECTORS.MARCENARIA, quantidade: 2, unidade: 'UN' }]
+    }
+  });
+  assert.equal(db.termosProducao.length, 2);
+
+  // Cancela o segundo termo antes de excluir
+  applySyncOp(db, {
+    opId: 'op_trm_dc2',
+    type: 'CANCEL_PRODUCTION_TERM',
+    actorId: admin.id,
+    payload: { termoId: t2.termo.id }
+  });
+  assert.equal(t2.termo.status, 'CANCELADO');
+
+  // Usuário vendedor não consegue excluir
+  db.usuarios.push(vendedor);
+  const denied = applySyncOp(db, {
+    opId: 'op_trm_deny',
+    type: 'DELETE_PRODUCTION_TERM',
+    actorId: vendedor.id,
+    actorName: vendedor.nome,
+    payload: { termoId: t1.termo.id }
+  });
+  assert.equal(denied.ok, false);
+
+  // Admin exclui termo ABERTO e termo CANCELADO
+  const del1 = applySyncOp(db, {
+    opId: 'op_trm_del1',
+    type: 'DELETE_PRODUCTION_TERM',
+    actorId: admin.id,
+    actorName: admin.nome,
+    payload: { termoId: t1.termo.id }
+  });
+  assert.equal(del1.ok, true);
+
+  const del2 = applySyncOp(db, {
+    opId: 'op_trm_del2',
+    type: 'DELETE_PRODUCTION_TERM',
+    actorId: admin.id,
+    actorName: admin.nome,
+    payload: { termoId: t2.termo.id }
+  });
+  assert.equal(del2.ok, true);
+  assert.equal(db.termosProducao.length, 0);
+  assert.equal(db.notificacoes.some((n) => n.refId === t1.termo.id || n.refId === t2.termo.id), false);
+  assert.equal(db.historicoAlteracoes.filter((a) => a.acao === 'EXCLUIR_TERMO').length, 2);
 });
