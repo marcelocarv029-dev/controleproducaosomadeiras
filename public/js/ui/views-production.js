@@ -20,7 +20,8 @@ import {
   canRegisterBreakage,
   canCorrectProduction,
   parseVoiceProduction,
-  getRecordProduct
+  getRecordProduct,
+  filterProductsWithWildcard
 } from '../logic.js';
 import { renderStatusPill, showToast, openModal, closeModal, compressImageFile, uploadOrKeepPhoto, productPhotoSrc, openCorrectionModal } from './components.js';
 import { startVoiceCapture } from '../voice.js';
@@ -826,7 +827,12 @@ export function renderRegisterProductionView({ db, user, params = {}, navigate, 
 
   const getFilteredProducts = () => {
     const bySector = selectedSector === 'ALL' ? activeProducts : activeProducts.filter((p) => p.setor === selectedSector);
-    const q = normalizeText(searchTerm);
+    const rawQ = String(searchTerm || '').trim();
+    if (!rawQ) return bySector;
+    if (rawQ.includes('%')) {
+      return filterProductsWithWildcard(bySector, rawQ, 200);
+    }
+    const q = normalizeText(rawQ);
     if (!q) return bySector;
     return bySector.filter((p) => normalizeText(`${p.nome} ${p.codigo || ''} ${p.descricao || ''}`).includes(q));
   };

@@ -492,11 +492,17 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
         const histEl = document.getElementById('sl-sales-hist');
 
         function drawGrid() {
-          const q = normalizeText(stockSearch);
+          const rawQ = String(stockSearch || '').trim();
+          const hasWildcard = rawQ.includes('%');
+          const allowedMatchedIds = hasWildcard
+            ? new Set(filterProductsWithWildcard(balances.map((b) => b.produto), rawQ, 500).map((p) => p.id))
+            : null;
+          const q = normalizeText(rawQ);
           const filtered = balances.filter((b) => {
             if (stockFilter === 'DISPONIVEL' && b.saldo <= 0) return false;
             if (stockFilter === 'ZERO_LOW' && !(b.saldo <= 0 || b.abaixoMinimo)) return false;
             if ((stockFilter === SECTORS.PRE_MOLDADOS || stockFilter === SECTORS.MARCENARIA) && b.produto.setor !== stockFilter) return false;
+            if (allowedMatchedIds) return allowedMatchedIds.has(b.produto.id);
             if (q && !normalizeText(`${b.produto.nome} ${b.produto.codigo || ''} ${b.produto.descricao || ''}`).includes(q)) return false;
             return true;
           });
