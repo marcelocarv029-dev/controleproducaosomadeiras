@@ -1674,4 +1674,12 @@ test('UPDATE_TERM_ITEM_PROGRESS permite mover setor do item (ex: Pré-Moldados -
   });
   assert.equal(mv.ok, true);
   assert.equal(mv.item.setor, SECTORS.MARCENARIA);
+
+  // Painel Admin (computeOrdersSummary) deve incluir pedidos vindos de Termos de Produção mesmo antes de lançar produção
+  const allOrders = computeOrdersSummary(db);
+  const danilo = allOrders.find((o) => o.numeroPedido === '1168433');
+  assert.ok(danilo);
+  assert.equal(danilo.cliente, 'DANILO ROZA');
+  assert.equal(danilo.orderStatus, 'AGUARDANDO');
+  assert.equal(danilo.itensProgresso.length, 2);
 });

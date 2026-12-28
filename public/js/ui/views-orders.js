@@ -40,11 +40,12 @@ export function renderOrdersView({ db, user, onMutate }) {
         <div id="ord-kpis" class="kpi-grid" style="margin-bottom:14px;"></div>
 
         <div class="card" style="margin-bottom:12px;">
-          <input id="ord-search" type="search" class="input" placeholder="Buscar por nº do pedido ou produto..." />
+          <input id="ord-search" type="search" class="input" placeholder="Buscar por nº do pedido, cliente ou produto..." />
         </div>
 
         <div class="chip-row" id="ord-status-chips">
           <button type="button" class="chip active" data-st="ALL">Todos</button>
+          <button type="button" class="chip" data-st="AGUARDANDO">🟡 Aguardando</button>
           <button type="button" class="chip" data-st="PRODUZINDO">🟠 Em Produção</button>
           <button type="button" class="chip" data-st="PRONTO">🔵 Prontos p/ Entrega</button>
           <button type="button" class="chip" data-st="ENTREGUE">🟢 Entregues</button>
@@ -59,7 +60,7 @@ export function renderOrdersView({ db, user, onMutate }) {
 
       function renderOrders() {
         const allOrders = computeOrdersSummary(db, allowedSectors);
-        const emProd = allOrders.filter((o) => o.orderStatus === 'PRODUZINDO').length;
+        const emProd = allOrders.filter((o) => o.orderStatus === 'PRODUZINDO' || o.orderStatus === 'AGUARDANDO').length;
         const prontos = allOrders.filter((o) => o.orderStatus === 'PRONTO').length;
         const entregues = allOrders.filter((o) => o.orderStatus === 'ENTREGUE').length;
 
@@ -69,7 +70,7 @@ export function renderOrdersView({ db, user, onMutate }) {
             <span class="kpi-value">${allOrders.length}</span>
           </div>
           <div class="kpi-card kpi-orange">
-            <span class="kpi-label">Em Produção</span>
+            <span class="kpi-label">Aguard. / Produção</span>
             <span class="kpi-value">${emProd}</span>
           </div>
           <div class="kpi-card kpi-blue">
@@ -87,11 +88,15 @@ export function renderOrdersView({ db, user, onMutate }) {
           if (statusFilter !== 'ALL' && o.orderStatus !== statusFilter) return false;
           if (term) {
             const matchNum = o.numeroPedido.toLowerCase().includes(term);
+            const matchCli = (o.cliente || '').toLowerCase().includes(term);
+            const matchTermItem = (o.itensProgresso || []).some((it) =>
+              `${it.nomeProduto || ''} ${it.servico || ''}`.toLowerCase().includes(term)
+            );
             const matchProd = o.items.some((r) => {
               const p = getRecordProduct(r, prodMap);
               return (p?.nome || '').toLowerCase().includes(term);
             });
-            if (!matchNum && !matchProd) return false;
+            if (!matchNum && !matchCli && !matchTermItem && !matchProd) return false;
           }
           return true;
         });
@@ -102,59 +107,101 @@ export function renderOrdersView({ db, user, onMutate }) {
         }
 
         listEl.innerHTML = filtered.map((o) => {
-          const pillTone = o.orderStatus === 'ENTREGUE' ? 'green' : o.orderStatus === 'PRONTO' ? 'blue' : 'orange';
+          const pillTone = o.orderStatus === 'ENTREGUE'
+            ? 'green'
+            : o.orderStatus === 'PRONTO'
+              ? 'blue'
+              : o.orderStatus === 'AGUARDANDO'
+                ? 'amber'
+                : 'orange';
           const pillText = o.orderStatus === 'ENTREGUE'
             ? '🟢 ENTREGUE'
             : o.orderStatus === 'PRONTO'
               ? '🔵 PRONTO P/ ENTREGA'
-              : `🟠 PRODUZINDO (${o.pendentesCount} lote(s) pendente(s))`;
+              : o.orderStatus === 'AGUARDANDO'
+                ? '🟡 AGUARDANDO PRODUÇÃO'
+                : o.pendentesCount > 0
+                  ? `🟠 PRODUZINDO (${o.pendentesCount} lote(s) pendente(s))`
+                  : '🟠 EM PRODUÇÃO';
 
           const entUser = o.entregue?.entreguePorId ? (userMap.get(o.entregue.entreguePorId)?.nome || '') : '';
 
           return `
-            <div class="board-card">
-              <div class="row-between" style="align-items:flex-start;">
+            <div class="board-card" style="${o.atrasado ? 'border-color:#FCA5A5;' : ''}">
+              <div class="row-between" style="align-items:flex-start;gap:8px;">
                 <div>
-                  <div class="fw-800" style="font-size:1.25rem;color:var(--blue);">📋 Pedido #${escapeHtml(o.numeroPedido)}</div>
+                  <div class="fw-800" style="font-size:1.2rem;color:var(--blue);">
+                    📋 Pedido #${escapeHtml(o.numeroPedido)}${o.cliente ? ` — ${escapeHtml(o.cliente)}` : ''}
+                  </div>
                   <div class="text-muted" style="font-size:0.8rem;font-weight:700;">
                     ${o.setores.map((s) => SECTOR_LABELS[s] || s).join(' • ')}
+                    ${o.prazo ? ` • Prazo: <strong>${formatDateBR(o.prazo)}</strong>` : ''}
                   </div>
                 </div>
-                ${renderStatusPill(pillTone, pillText)}
-              </div>
-
-              <div class="board-metrics">
-                <div class="metric-item">
-                  <span class="metric-num">${formatNumber(o.totalProduzida)}</span>
-                  <span class="metric-lbl">produzidas</span>
-                </div>
-                <div class="metric-item">
-                  <span class="metric-num" style="color:${o.totalQuebrada > 0 ? 'var(--amber)' : 'inherit'};">${formatNumber(o.totalQuebrada)}</span>
-                  <span class="metric-lbl">quebradas</span>
-                </div>
-                <div class="metric-item">
-                  <span class="metric-num" style="color:var(--green);">${formatNumber(o.totalAproveitavel)}</span>
-                  <span class="metric-lbl">aproveitáveis</span>
+                <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
+                  ${renderStatusPill(pillTone, pillText)}
+                  ${o.atrasado ? renderStatusPill('red', '🔴 ATRASADO') : ''}
                 </div>
               </div>
 
-              <div class="stack" style="gap:6px;margin-top:4px;">
-                ${o.items.map((r) => {
-                  const p = getRecordProduct(r, prodMap);
-                  const s = computeProductionSummary(r);
-                  return `
-                    <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 8px;background:var(--surface-alt);border-radius:8px;font-size:0.84rem;font-weight:700;gap:8px;">
-                      <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;">
-                        ${escapeHtml(p?.nome || 'Produto')} • ${formatDateBR(r.data)}
-                      </span>
-                      <span style="white-space:nowrap;">
-                        ${formatNumber(s.aproveitavel)} ${escapeHtml(p?.unidade || 'UN')}
-                        <span style="margin-left:4px;">${s.entradaRealizada ? '🟢' : s.foiConferido ? '🔵' : '🟠'}</span>
-                      </span>
+              ${o.marceneiros?.length > 0 ? `
+                <div style="font-size:0.82rem;font-weight:700;color:var(--text);">
+                  🪚 Marceneiro(s): <strong>${escapeHtml(o.marceneiros.join(', '))}</strong>
+                </div>
+              ` : ''}
+
+              ${o.totalProduzida > 0 || (o.itensProgresso || []).length === 0 ? `
+                <div class="board-metrics">
+                  <div class="metric-item">
+                    <span class="metric-num">${formatNumber(o.totalProduzida)}</span>
+                    <span class="metric-lbl">produzidas</span>
+                  </div>
+                  <div class="metric-item">
+                    <span class="metric-num" style="color:${o.totalQuebrada > 0 ? 'var(--amber)' : 'inherit'};">${formatNumber(o.totalQuebrada)}</span>
+                    <span class="metric-lbl">quebradas</span>
+                  </div>
+                  <div class="metric-item">
+                    <span class="metric-num" style="color:var(--green);">${formatNumber(o.totalAproveitavel)}</span>
+                    <span class="metric-lbl">aproveitáveis</span>
+                  </div>
+                </div>
+              ` : ''}
+
+              ${(o.itensProgresso || []).length > 0 ? `
+                <div class="stack" style="gap:6px;margin-top:4px;">
+                  ${o.itensProgresso.map((it) => `
+                    <div style="padding:7px 9px;background:var(--surface-alt);border-radius:8px;font-size:0.84rem;font-weight:700;">
+                      <div class="row-between" style="gap:8px;">
+                        <span>${escapeHtml(it.nomeProduto)}</span>
+                        <span style="white-space:nowrap;">
+                          ${formatNumber(it.qtdPronta)} / ${formatNumber(it.quantidade)} ${escapeHtml(it.unidade || 'UN')}
+                          ${it.itemStatus === 'PRONTO' ? '🔵' : it.itemStatus === 'PRODUZINDO' ? '🟠' : '🟡'}
+                        </span>
+                      </div>
+                      ${it.servico && it.servico !== 'Sem serviço' ? `<div class="text-muted" style="font-size:0.76rem;margin-top:2px;">🔧 ${escapeHtml(it.servico)}</div>` : ''}
+                      ${it.observacao ? `<div class="text-muted" style="font-size:0.76rem;">📝 ${escapeHtml(it.observacao)}</div>` : ''}
                     </div>
-                  `;
-                }).join('')}
-              </div>
+                  `).join('')}
+                </div>
+              ` : `
+                <div class="stack" style="gap:6px;margin-top:4px;">
+                  ${o.items.map((r) => {
+                    const p = getRecordProduct(r, prodMap);
+                    const s = computeProductionSummary(r);
+                    return `
+                      <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 8px;background:var(--surface-alt);border-radius:8px;font-size:0.84rem;font-weight:700;gap:8px;">
+                        <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;">
+                          ${escapeHtml(p?.nome || 'Produto')} • ${formatDateBR(r.data)}
+                        </span>
+                        <span style="white-space:nowrap;">
+                          ${formatNumber(s.aproveitavel)} ${escapeHtml(p?.unidade || 'UN')}
+                          <span style="margin-left:4px;">${s.entradaRealizada ? '🟢' : s.foiConferido ? '🔵' : '🟠'}</span>
+                        </span>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              `}
 
               ${o.orderStatus === 'ENTREGUE' && o.entregue ? `
                 <div style="font-size:0.8rem;color:var(--green);font-weight:700;margin-top:4px;">

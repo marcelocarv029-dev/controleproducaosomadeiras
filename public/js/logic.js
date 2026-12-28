@@ -725,71 +725,42 @@ export function computeDatabaseHealth(db) {
 }
 
 export function computeOrdersSummary(db, allowedSectors = null) {
-  const byOrder = new Map();
   const pedidosStatus = db?.pedidosStatus || {};
-
-  for (const rec of db?.producoes || []) {
-    if (rec.tipoDestino !== 'PEDIDO') continue;
-    if (allowedSectors && allowedSectors.length > 0 && !allowedSectors.includes(rec.setor)) continue;
-    const num = String(rec.numeroPedido || '').trim();
-    if (!num) continue;
-
-    if (!byOrder.has(num)) {
-      byOrder.set(num, []);
-    }
-    byOrder.get(num).push(rec);
-  }
+  const salesOrders = computeSalesOrders(db);
 
   const orders = [];
-  for (const [numeroPedido, items] of byOrder.entries()) {
-    let totalProduzida = 0;
-    let totalQuebrada = 0;
-    let totalAproveitavel = 0;
-    let totalEntradas = 0;
-    let pendentesCount = 0;
-    const setoresSet = new Set();
-    let lastDateTime = '';
-
-    for (const r of items) {
-      const s = computeProductionSummary(r);
-      totalProduzida += s.produzida;
-      totalQuebrada += s.quebrada;
-      totalAproveitavel += s.aproveitavel;
-      if (s.entradaRealizada) {
-        totalEntradas += s.quantidadeEfetivaEntrada;
-      } else {
-        pendentesCount += 1;
-      }
-      setoresSet.add(r.setor);
-      const dt = `${r.data || ''} ${r.hora || ''}`;
-      if (dt > lastDateTime) lastDateTime = dt;
+  for (const ord of salesOrders) {
+    if (allowedSectors && allowedSectors.length > 0) {
+      const hasSectorMatch =
+        ord.setores.some((s) => allowedSectors.includes(s)) ||
+        ord.itensProgresso.some((it) => allowedSectors.includes(it.setor)) ||
+        ord.prodRecs.some((r) => allowedSectors.includes(r.setor));
+      if (!hasSectorMatch) continue;
     }
 
-    const stMeta = pedidosStatus[numeroPedido] || null;
+    const filteredItems = allowedSectors && allowedSectors.length > 0
+      ? ord.prodRecs.filter((r) => allowedSectors.includes(r.setor))
+      : ord.prodRecs;
+
+    const stMeta = pedidosStatus[ord.numeroPedido] || null;
     const isEntregue = stMeta?.status === 'ENTREGUE';
-    let orderStatus = 'PRODUZINDO';
-    if (isEntregue) {
-      orderStatus = 'ENTREGUE';
-    } else if (items.length > 0 && pendentesCount === 0) {
-      orderStatus = 'PRONTO';
-    }
+    const orderStatus = isEntregue ? 'ENTREGUE' : ord.orderStatus;
 
     orders.push({
-      numeroPedido,
-      items: items.slice().sort((a, b) => `${b.data} ${b.hora}`.localeCompare(`${a.data} ${a.hora}`)),
-      setores: Array.from(setoresSet),
-      totalProduzida,
-      totalQuebrada,
-      totalAproveitavel,
-      totalEntradas,
-      pendentesCount,
-      lastDateTime,
+      ...ord,
+      items: filteredItems,
+      atrasado: orderStatus === 'ENTREGUE' ? false : ord.atrasado,
       entregue: stMeta,
       orderStatus
     });
   }
 
-  return orders.sort((a, b) => b.lastDateTime.localeCompare(a.lastDateTime));
+  return orders.sort((a, b) => {
+    if (a.orderStatus === 'ENTREGUE' && b.orderStatus !== 'ENTREGUE') return 1;
+    if (b.orderStatus === 'ENTREGUE' && a.orderStatus !== 'ENTREGUE') return -1;
+    if (a.atrasado !== b.atrasado) return a.atrasado ? -1 : 1;
+    return String(b.lastActivity || '').localeCompare(String(a.lastActivity || ''));
+  });
 }
 
 export function computeSalesOrders(db, refDate = new Date()) {
