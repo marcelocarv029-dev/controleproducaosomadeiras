@@ -20,7 +20,8 @@ import {
   canManageTerms,
   canUndoStockExit,
   getMarceneirosList,
-  getMoveisFavoriteProducts
+  getMoveisFavoriteProducts,
+  filterProductsWithWildcard
 } from '../logic.js';
 import {
   renderStatusPill,
@@ -961,6 +962,39 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
             favMoveis.some((f) => normalizeText(f.nomeProduto) === normalizeText(curBuilder.nomeProduto))
           );
 
+          // Lista unificada para o popup de pesquisa (favoritos + produtos do catálogo, sem duplicar)
+          const searchableProducts = [];
+          const seenSearchKeys = new Set();
+          for (const fav of favMoveis) {
+            const k = normalizeText(fav.nomeProduto);
+            if (!k || seenSearchKeys.has(k)) continue;
+            seenSearchKeys.add(k);
+            const catProd = fav.produtoId ? prodMap.get(fav.produtoId) : null;
+            searchableProducts.push({
+              id: fav.produtoId || null,
+              nome: fav.nomeProduto,
+              codigo: catProd?.codigo || '',
+              unidade: fav.unidade || catProd?.unidade || 'UN',
+              setor: fav.setor || catProd?.setor || SECTORS.MARCENARIA,
+              foto: fav.foto || catProd?.foto || '',
+              favorito: true
+            });
+          }
+          for (const p of activeProducts) {
+            const k = normalizeText(p.nome);
+            if (!k || seenSearchKeys.has(k)) continue;
+            seenSearchKeys.add(k);
+            searchableProducts.push({
+              id: p.id,
+              nome: p.nome,
+              codigo: p.codigo || '',
+              unidade: p.unidade || 'UN',
+              setor: p.setor || SECTORS.MARCENARIA,
+              foto: p.foto || '',
+              favorito: Boolean(p.favorito)
+            });
+          }
+
           bodyEl.innerHTML = `
             <form id="term-form" class="card" style="max-width:780px;margin:0 auto;">
               <h2 style="margin:0 0 12px;font-size:1.18rem;font-weight:800;">
@@ -1005,7 +1039,7 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
               </div>
 
               <!-- PAINEL ÚNICO: ADICIONAR PRODUTO À LISTA -->
-              <div class="card" style="background:var(--surface-alt);padding:12px;margin-bottom:14px;border:1.5px solid var(--border);">
+              <div class="card" style="background:var(--surface-alt);padding:12px;margin-bottom:14px;border:1.5px solid var(--border);overflow:visible;">
                 <div class="row-between" style="margin-bottom:10px;">
                   <span class="fw-800" style="font-size:0.98rem;color:var(--blue);">
                     ${draft.editingItemIdx !== null ? `✏️ Editando Item #${draft.editingItemIdx + 1} da Lista` : '➕ Adicionar Produto à Lista'}
@@ -1013,6 +1047,18 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                   ${draft.editingItemIdx !== null ? `
                     <button type="button" class="btn btn-outline btn-sm" id="trm-cancel-item-edit">Cancelar edição</button>
                   ` : ''}
+                </div>
+
+                <!-- CAMPO ÚNICO DE PESQUISA DE PRODUTO NO TOPO (COM POPUP E FILTRO %) -->
+                <div class="field" id="trm-prod-search-wrap" style="margin-bottom:10px;position:relative;">
+                  <label for="trm-bld-nome">🔎 Buscar / Nome do Produto <span style="font-weight:600;color:var(--text-muted);">(use <strong>%</strong> p/ filtrar, ex: <code>porta%80</code>)</span></label>
+                  <div style="display:flex;gap:6px;align-items:stretch;">
+                    <input id="trm-bld-nome" type="search" class="input" autocomplete="off" value="${escapeHtml(curBuilder.nomeProduto)}" placeholder="Digite para pesquisar ou nome do produto (ex: porta%80)..." style="flex:1;" />
+                    <button type="button" class="btn ${isCurFav ? 'btn-soft-amber' : 'btn-outline'} btn-sm" id="trm-bld-fav-toggle" title="${isCurFav ? 'Remover dos Favoritos (Móveis)' : 'Salvar nos Favoritos (Móveis)'}" style="white-space:nowrap;">
+                      ${isCurFav ? '⭐ Favorito' : '☆ Favoritar'}
+                    </button>
+                  </div>
+                  <div id="trm-prod-popup" class="prod-search-popup" style="display:none;"></div>
                 </div>
 
                 <!-- TAGS & MÓVEIS FAVORITOS -->
@@ -1044,7 +1090,7 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
 
                       ${favMoveis.length === 0 ? `
                         <div class="text-muted" style="font-size:0.82rem;font-weight:600;padding:4px 0 8px;">
-                          Nenhum produto favorito em Móveis ainda. Digite ou escolha um produto abaixo e toque em <strong>☆ Favoritar</strong> (ou adicione rápido aqui):
+                          Nenhum produto favorito em Móveis ainda. Pesquise ou digite um produto acima e toque em <strong>☆ Favoritar</strong> (ou adicione rápido aqui):
                         </div>
                       ` : `
                         <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
@@ -1074,28 +1120,6 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                   <div style="display:flex;gap:8px;align-items:stretch;">
                     <input type="text" id="trm-bld-srv" class="input" value="${escapeHtml(curBuilder.servico)}" placeholder="Tag / Serviço (ex: Móveis, Instalação + Verniz)" style="flex:1;" />
                     <button type="button" class="btn btn-soft-blue btn-sm" id="trm-add-srv-tag" style="white-space:nowrap;">+ Salvar tag</button>
-                  </div>
-                </div>
-
-                <div class="field" style="margin-bottom:8px;">
-                  <label for="trm-bld-cat">Buscar do Catálogo (opcional)</label>
-                  <select id="trm-bld-cat" class="select">
-                    <option value="">— Escolher produto cadastrado ou digitar abaixo —</option>
-                    ${activeProducts.map((p) => `
-                      <option value="${p.id}" ${curBuilder.produtoId === p.id ? 'selected' : ''}>
-                        ${p.favorito ? '⭐ ' : ''}${escapeHtml(p.nome)} (${escapeHtml(p.unidade)})
-                      </option>
-                    `).join('')}
-                  </select>
-                </div>
-
-                <div class="field" style="margin-bottom:8px;">
-                  <label for="trm-bld-nome">Nome do Produto</label>
-                  <div style="display:flex;gap:6px;align-items:stretch;">
-                    <input id="trm-bld-nome" type="text" class="input" value="${escapeHtml(curBuilder.nomeProduto)}" placeholder="Ex: PORTA MODELO H 80X2,10" style="flex:1;" />
-                    <button type="button" class="btn ${isCurFav ? 'btn-soft-amber' : 'btn-outline'} btn-sm" id="trm-bld-fav-toggle" title="${isCurFav ? 'Remover dos Favoritos (Móveis)' : 'Salvar nos Favoritos (Móveis)'}" style="white-space:nowrap;">
-                      ${isCurFav ? '⭐ Favorito' : '☆ Favoritar'}
-                    </button>
                   </div>
                 </div>
 
@@ -1248,36 +1272,157 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
           document.getElementById('trm-prazo')?.addEventListener('change', (e) => { draft.formPrazo = e.target.value; });
           document.getElementById('trm-tel')?.addEventListener('input', (e) => { draft.formTelefone = e.target.value; });
           document.getElementById('trm-obs')?.addEventListener('input', (e) => { draft.formObs = e.target.value; });
-          document.getElementById('trm-bld-nome')?.addEventListener('input', (e) => { draft.builder.nomeProduto = e.target.value; });
           document.getElementById('trm-bld-qty')?.addEventListener('input', (e) => { draft.builder.quantidade = Number(e.target.value) || 0; });
           document.getElementById('trm-bld-un')?.addEventListener('change', (e) => { draft.builder.unidade = e.target.value; });
           document.getElementById('trm-bld-srv')?.addEventListener('input', (e) => { draft.builder.servico = e.target.value; });
           document.getElementById('trm-bld-obs')?.addEventListener('input', (e) => { draft.builder.observacao = e.target.value; });
 
-          // Enter key in builder inputs adds to list instead of submitting whole form
-          ['trm-bld-nome', 'trm-bld-qty', 'trm-bld-srv', 'trm-bld-obs'].forEach((fid) => {
+          // Popup de pesquisa de produto com filtro "%" (ex: porta%80)
+          const nomeInpEl = document.getElementById('trm-bld-nome');
+          const popupEl = document.getElementById('trm-prod-popup');
+          const searchWrapEl = document.getElementById('trm-prod-search-wrap');
+          let popupMatches = [];
+          let popupActiveIdx = -1;
+
+          const closePopup = () => {
+            if (popupEl) {
+              popupEl.style.display = 'none';
+              popupEl.innerHTML = '';
+            }
+            popupActiveIdx = -1;
+          };
+
+          const selectSearchedProduct = (item) => {
+            if (!item) return;
+            draft.builder.produtoId = item.id || null;
+            draft.builder.nomeProduto = item.nome;
+            draft.builder.setor = item.setor || SECTORS.MARCENARIA;
+            draft.builder.unidade = item.unidade || 'UN';
+            if (item.foto) draft.builder.foto = item.foto;
+            if (item.favorito && !draft.builder.servico) draft.builder.servico = 'Móveis';
+            closePopup();
+            drawForm('#trm-bld-qty');
+          };
+
+          const renderPopup = (queryText, forceShow = false) => {
+            if (!popupEl) return;
+            const q = String(queryText || '').trim();
+            if (!forceShow && !q) {
+              closePopup();
+              return;
+            }
+            popupMatches = filterProductsWithWildcard(searchableProducts, q, 25);
+            if (popupMatches.length === 0) {
+              if (!q) {
+                closePopup();
+                return;
+              }
+              popupEl.innerHTML = `
+                <div style="padding:10px 12px;font-size:0.84rem;color:var(--text-muted);font-weight:700;">
+                  Nenhum produto cadastrado encontrado para "<strong>${escapeHtml(q)}</strong>". Você pode digitar o nome normalmente e adicionar à lista.
+                </div>
+              `;
+              popupEl.style.display = 'block';
+              popupActiveIdx = -1;
+              return;
+            }
+
+            if (popupActiveIdx >= popupMatches.length) popupActiveIdx = 0;
+
+            popupEl.innerHTML = `
+              <div style="padding:6px 10px;font-size:0.74rem;font-weight:800;color:var(--text-muted);background:var(--surface-alt);border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
+                <span>${popupMatches.length} produto(s) encontrado(s)</span>
+                <span>Toque para selecionar</span>
+              </div>
+              ${popupMatches.map((item, idx) => `
+                <button type="button" class="prod-popup-item ${idx === popupActiveIdx ? 'active' : ''}" data-pidx="${idx}">
+                  ${item.foto
+                    ? `<img src="${item.foto}" alt="" class="prod-popup-thumb" />`
+                    : `<span class="prod-popup-thumb-empty">${item.favorito ? '⭐' : '📦'}</span>`}
+                  <div style="flex:1;min-width:0;text-align:left;">
+                    <div class="fw-800" style="font-size:0.9rem;color:var(--text);">
+                      ${item.favorito ? '⭐ ' : ''}${escapeHtml(item.nome)}
+                    </div>
+                    <div style="font-size:0.75rem;color:var(--text-muted);font-weight:700;">
+                      ${escapeHtml(SECTOR_SHORT[item.setor] || item.setor)}${item.codigo ? ` • ${escapeHtml(item.codigo)}` : ''} • ${escapeHtml(item.unidade || 'UN')}
+                    </div>
+                  </div>
+                </button>
+              `).join('')}
+            `;
+            popupEl.style.display = 'block';
+
+            popupEl.querySelectorAll('.prod-popup-item').forEach((btn) => {
+              const handlePick = (ev) => {
+                ev.preventDefault();
+                ev.stopPropagation();
+                const picked = popupMatches[Number(btn.dataset.pidx)];
+                selectSearchedProduct(picked);
+              };
+              btn.addEventListener('mousedown', handlePick);
+              btn.addEventListener('click', handlePick);
+            });
+          };
+
+          popupEl?.addEventListener('mousedown', (ev) => {
+            if (ev.target === popupEl) ev.preventDefault();
+          });
+
+          nomeInpEl?.addEventListener('focus', () => {
+            if (searchableProducts.length > 0) {
+              renderPopup(nomeInpEl.value, true);
+            }
+          });
+
+          nomeInpEl?.addEventListener('input', (e) => {
+            draft.builder.nomeProduto = e.target.value;
+            draft.builder.produtoId = null;
+            popupActiveIdx = -1;
+            renderPopup(e.target.value, true);
+          });
+
+          nomeInpEl?.addEventListener('keydown', (e) => {
+            const isOpen = popupEl && popupEl.style.display !== 'none';
+            if (e.key === 'ArrowDown' && isOpen && popupMatches.length > 0) {
+              e.preventDefault();
+              popupActiveIdx = (popupActiveIdx + 1) % popupMatches.length;
+              renderPopup(nomeInpEl.value, true);
+              return;
+            }
+            if (e.key === 'ArrowUp' && isOpen && popupMatches.length > 0) {
+              e.preventDefault();
+              popupActiveIdx = popupActiveIdx <= 0 ? popupMatches.length - 1 : popupActiveIdx - 1;
+              renderPopup(nomeInpEl.value, true);
+              return;
+            }
+            if (e.key === 'Escape' && isOpen) {
+              e.preventDefault();
+              closePopup();
+              return;
+            }
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              if (isOpen && popupActiveIdx >= 0 && popupMatches[popupActiveIdx]) {
+                selectSearchedProduct(popupMatches[popupActiveIdx]);
+              } else {
+                closePopup();
+                pushBuilderToList();
+              }
+            }
+          });
+
+          nomeInpEl?.addEventListener('blur', () => {
+            setTimeout(() => closePopup(), 220);
+          });
+
+          // Enter key nos demais campos do item adiciona direto na lista
+          ['trm-bld-qty', 'trm-bld-srv', 'trm-bld-obs'].forEach((fid) => {
             document.getElementById(fid)?.addEventListener('keydown', (e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();
                 pushBuilderToList();
               }
             });
-          });
-
-          document.getElementById('trm-bld-cat')?.addEventListener('change', (e) => {
-            syncInputsToDraft();
-            const p = prodMap.get(e.target.value);
-            if (p) {
-              draft.builder.produtoId = p.id;
-              draft.builder.nomeProduto = p.nome;
-              draft.builder.setor = p.setor;
-              draft.builder.unidade = p.unidade || 'UN';
-              if (p.foto) draft.builder.foto = p.foto;
-              if (p.favorito && !draft.builder.servico) draft.builder.servico = 'Móveis';
-              drawForm('#trm-bld-qty');
-            } else {
-              draft.builder.produtoId = null;
-            }
           });
 
           document.getElementById('trm-bld-photo')?.addEventListener('change', async (e) => {

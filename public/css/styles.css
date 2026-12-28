@@ -1015,28 +1015,166 @@ img {
     display: none !important;
   }
 
+  html, body.printing-term-active {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
   .print-term-overlay {
     position: static !important;
+    inset: auto !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
     background: #ffffff !important;
     padding: 0 !important;
+    margin: 0 !important;
     display: block !important;
   }
 
   .print-term-page {
     box-shadow: none !important;
     border: none !important;
+    border-radius: 0 !important;
     padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
     max-width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
   }
 
   .print-term-copy {
+    display: block !important;
+    width: 100% !important;
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
 
   .print-term-cutline {
+    display: block !important;
+    break-inside: avoid !important;
     break-after: auto !important;
   }
+
+  .print-term-compact-2 {
+    font-size: 8.5pt !important;
+  }
+  .print-term-compact-2 .pt-table {
+    font-size: 8pt !important;
+  }
+  .print-term-compact-2 .pt-table th,
+  .print-term-compact-2 .pt-table td {
+    padding: 3px 5px !important;
+  }
+  .print-term-compact-2 .pt-sigs {
+    margin-top: 14px !important;
+    padding-top: 2px !important;
+  }
+  .print-term-compact-2 .pt-item-photo {
+    width: 64px !important;
+    height: 64px !important;
+  }
+
+  .print-term-compact-3 {
+    font-size: 7.4pt !important;
+    line-height: 1.2 !important;
+  }
+  .print-term-compact-3 .pt-header {
+    padding-bottom: 3px !important;
+    margin-bottom: 4px !important;
+  }
+  .print-term-compact-3 .pt-info-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    padding: 3px 6px !important;
+    margin-bottom: 4px !important;
+    gap: 6px !important;
+  }
+  .print-term-compact-3 .pt-table {
+    font-size: 7.2pt !important;
+    margin-bottom: 4px !important;
+  }
+  .print-term-compact-3 .pt-table th,
+  .print-term-compact-3 .pt-table td {
+    padding: 2px 5px !important;
+  }
+  .print-term-compact-3 .pt-item-photo {
+    width: 38px !important;
+    height: 38px !important;
+  }
+  .print-term-compact-3 .pt-obs {
+    padding: 3px 6px !important;
+    margin-bottom: 4px !important;
+    font-size: 7.2pt !important;
+  }
+  .print-term-compact-3 .pt-sigs {
+    margin-top: 12px !important;
+    padding-top: 2px !important;
+  }
+  .print-term-compact-3 .print-term-cutline {
+    margin: 6px 0 !important;
+  }
+}
+
+/* Popup de pesquisa de produto com filtro "%" no Novo Termo */
+.prod-search-popup {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 60;
+  background: #ffffff;
+  border: 1.5px solid #93C5FD;
+  border-radius: 12px;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.prod-popup-item {
+  width: 100%;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: #ffffff;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  transition: background 0.12s ease;
+}
+
+.prod-popup-item:last-child {
+  border-bottom: none;
+}
+
+.prod-popup-item:hover,
+.prod-popup-item.active {
+  background: #EFF6FF;
+}
+
+.prod-popup-thumb {
+  width: 38px;
+  height: 38px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+  background: var(--surface-alt);
+}
+
+.prod-popup-thumb-empty {
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  flex-shrink: 0;
 }
 
 /* Termo de Produção — visualização / impressão (1, 2 ou 3 vias otimizadas) */
@@ -1138,18 +1276,18 @@ img {
 /* Espaçamento otimizado para caber 2 ou 3 vias na mesma folha A4 sem cortar */
 .print-term-compact-2 { font-size: 0.86em; }
 .print-term-compact-2 .pt-header { padding-bottom: 5px; margin-bottom: 7px; }
-.print-term-compact-2 .pt-info-grid { padding: 6px 8px; margin-bottom: 7px; }
+.print-term-compact-2 .pt-info-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 6px 8px; margin-bottom: 7px; }
 .print-term-compact-2 .pt-table th, .print-term-compact-2 .pt-table td { padding: 4px 6px; }
-.print-term-compact-2 .pt-item-photo { width: 84px; height: 84px; }
-.print-term-compact-2 .pt-sigs { margin-top: 18px !important; }
-.print-term-compact-2 .print-term-cutline { margin: 14px 0; }
+.print-term-compact-2 .pt-item-photo { width: 72px; height: 72px; }
+.print-term-compact-2 .pt-sigs { margin-top: 16px !important; }
+.print-term-compact-2 .print-term-cutline { margin: 12px 0; }
 
 .print-term-compact-3 { font-size: 0.74em; }
 .print-term-compact-3 .pt-header { padding-bottom: 4px; margin-bottom: 5px; }
-.print-term-compact-3 .pt-info-grid { padding: 4px 6px; margin-bottom: 5px; gap: 6px; }
+.print-term-compact-3 .pt-info-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 4px 6px; margin-bottom: 5px; gap: 6px; }
 .print-term-compact-3 .pt-table { margin-bottom: 5px; }
 .print-term-compact-3 .pt-table th, .print-term-compact-3 .pt-table td { padding: 3px 5px; }
-.print-term-compact-3 .pt-item-photo { width: 62px; height: 62px; }
+.print-term-compact-3 .pt-item-photo { width: 42px; height: 42px; }
 .print-term-compact-3 .pt-obs { padding: 4px 6px; margin-bottom: 5px; }
 .print-term-compact-3 .pt-sigs { margin-top: 12px !important; }
-.print-term-compact-3 .print-term-cutline { margin: 9px 0; }
+.print-term-compact-3 .print-term-cutline { margin: 7px 0; }

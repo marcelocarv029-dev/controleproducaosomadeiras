@@ -1158,6 +1158,58 @@ export function getMoveisFavoriteProducts(db) {
   return list;
 }
 
+function normalizeWildcardStr(str) {
+  return String(str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/,/g, '.')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Filtra produtos com suporte ao caractere curinga `%` (ex: `porta%80` -> `porta` ... `80`).
+ * Sem `%`, exige que todas as palavras digitadas apareçam no nome ou código.
+ */
+export function filterProductsWithWildcard(items, query, limit = 25) {
+  const list = Array.isArray(items) ? items : [];
+  const raw = String(query || '').trim();
+  if (!raw) {
+    return list.slice(0, limit);
+  }
+
+  const hasPercent = raw.includes('%');
+  const normRaw = normalizeWildcardStr(raw);
+
+  const matchesItem = (item) => {
+    const name = item?.nome || item?.nomeProduto || '';
+    const code = item?.codigo || '';
+    const target = normalizeWildcardStr(`${name} ${code}`);
+    if (!target) return false;
+
+    if (hasPercent) {
+      const parts = raw
+        .split('%')
+        .map((part) => normalizeWildcardStr(part))
+        .filter(Boolean);
+      if (parts.length === 0) return true;
+      let cursor = 0;
+      for (const part of parts) {
+        const idx = target.indexOf(part, cursor);
+        if (idx === -1) return false;
+        cursor = idx + part.length;
+      }
+      return true;
+    }
+
+    const tokens = normRaw.split(' ').filter(Boolean);
+    return tokens.every((tok) => target.includes(tok));
+  };
+
+  return list.filter(matchesItem).slice(0, limit);
+}
+
 export function filterByPeriod(items, period, customStart = '', customEnd = '', refDate = new Date()) {
   const today = getLocalDateStr(refDate);
   let start = today;

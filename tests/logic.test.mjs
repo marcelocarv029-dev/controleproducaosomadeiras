@@ -14,6 +14,7 @@ import {
   PROD_STATUS,
   TERM_SERVICES,
   getMoveisFavoriteProducts,
+  filterProductsWithWildcard,
   computeProductionSummary,
   computeDashboardKpis,
   computeOrdersSummary,
@@ -1530,4 +1531,33 @@ test('Tag Móveis e Produtos Favoritos no Termo de Produção', () => {
   favs = getMoveisFavoriteProducts(db);
   assert.equal(favs.length, 1);
   assert.equal(favs[0].nomeProduto, 'Guarda-Roupa 6 Portas');
+});
+
+test('Filtro com % (porcentagem) na pesquisa de produtos (ex: porta%80)', () => {
+  const produtos = [
+    { id: '1', nome: 'PORTA MODELO H 80X2,10', codigo: 'MC001', unidade: 'UN' },
+    { id: '2', nome: 'PORTA TIMBORANA FRIZADA 0,80X2,10', codigo: 'MC002', unidade: 'UN' },
+    { id: '3', nome: 'PORTA LISA 70X2,10', codigo: 'MC003', unidade: 'UN' },
+    { id: '4', nome: 'JANELA MADEIRA 80X1,00', codigo: 'MC004', unidade: 'UN' },
+    { id: '5', nome: 'CANALETA 14', codigo: 'PM001', unidade: 'UN' }
+  ];
+
+  // porta%80 -> encontra apenas portas com 80 (ignora porta 70 e janela 80)
+  const r1 = filterProductsWithWildcard(produtos, 'porta%80');
+  assert.equal(r1.length, 2);
+  assert.deepEqual(r1.map((p) => p.id), ['1', '2']);
+
+  // porta%h%2,10 -> vários % combinando ordem + vírgula/ponto
+  const r2 = filterProductsWithWildcard(produtos, 'porta%h%2.10');
+  assert.equal(r2.length, 1);
+  assert.equal(r2[0].id, '1');
+
+  // %80 -> encontra todos os produtos que contêm 80
+  const r3 = filterProductsWithWildcard(produtos, '%80');
+  assert.equal(r3.length, 3);
+
+  // Sem %: busca normal por palavras
+  const r4 = filterProductsWithWildcard(produtos, 'canaleta 14');
+  assert.equal(r4.length, 1);
+  assert.equal(r4[0].id, '5');
 });
