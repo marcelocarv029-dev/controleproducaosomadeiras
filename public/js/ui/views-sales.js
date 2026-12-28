@@ -19,7 +19,8 @@ import {
   canAccessModule,
   canManageTerms,
   canUndoStockExit,
-  getMarceneirosList
+  getMarceneirosList,
+  getMoveisFavoriteProducts
 } from '../logic.js';
 import {
   renderStatusPill,
@@ -232,14 +233,27 @@ export function openPrintTermView(termo, onClose) {
   overlay.querySelector('#pt-do-print')?.addEventListener('click', () => window.print());
 }
 
+let persistedSalesUi = {
+  userId: null,
+  activeTab: null,
+  editingTerm: null,
+  draft: null
+};
+
 export function renderSalesView({ db, user, params = {}, onMutate }) {
-  let activeTab = params.tab || 'estoque'; // 'estoque' | 'pedidos' | 'termos' | 'novo-termo'
+  if (persistedSalesUi.userId !== user?.id) {
+    persistedSalesUi = { userId: user?.id || null, activeTab: null, editingTerm: null, draft: null };
+  }
+  let activeTab = params.tab || persistedSalesUi.activeTab || 'estoque'; // 'estoque' | 'pedidos' | 'termos' | 'novo-termo'
+  if (params.tab) {
+    persistedSalesUi.activeTab = params.tab;
+  }
   let stockFilter = 'ALL';
   let stockSearch = '';
   let orderFilter = 'ALL';
   let orderSearch = '';
   let termSearch = '';
-  let editingTerm = null;
+  let editingTerm = persistedSalesUi.editingTerm || null;
   let draftPreloadItem = params.preloadItem || null;
 
   const canAccessSalesPanel = canAccessModule(user, 'vendedor');
@@ -313,6 +327,7 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
 
       function setTab(nextTab) {
         activeTab = nextTab;
+        persistedSalesUi.activeTab = nextTab;
         document.querySelectorAll('#sales-tabs .chip').forEach((c) => {
           c.classList.toggle('active', c.dataset.tab === nextTab);
         });
@@ -323,6 +338,8 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
         btn.addEventListener('click', () => {
           if (btn.dataset.tab === 'novo-termo') {
             editingTerm = null;
+            persistedSalesUi.editingTerm = null;
+            persistedSalesUi.draft = null;
           }
           setTab(btn.dataset.tab);
         });
@@ -330,7 +347,9 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
 
       document.getElementById('sales-new-term-top')?.addEventListener('click', () => {
         editingTerm = null;
+        persistedSalesUi.editingTerm = null;
         draftPreloadItem = null;
+        persistedSalesUi.draft = null;
         setTab('novo-termo');
       });
 
@@ -542,6 +561,8 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
               const prod = prodMap.get(btn.dataset.id);
               if (!prod) return;
               editingTerm = null;
+              persistedSalesUi.editingTerm = null;
+              persistedSalesUi.draft = null;
               draftPreloadItem = {
                 produtoId: prod.id,
                 nomeProduto: prod.nome,
@@ -871,6 +892,8 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
               const found = allTerms.find((t) => t.id === btn.dataset.id);
               if (found) {
                 editingTerm = found;
+                persistedSalesUi.editingTerm = found;
+                persistedSalesUi.draft = null;
                 draftPreloadItem = null;
                 setTab('novo-termo');
               }
@@ -903,25 +926,43 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
 
       function renderTermFormTab() {
         const activeProducts = (db.produtos || []).filter((p) => p.ativo !== false);
-        let formCliente = editingTerm?.cliente || '';
-        let formPedido = editingTerm?.numeroPedido || '';
-        let formPrazo = editingTerm?.prazo || getLocalDateStr();
-        let formTelefone = editingTerm?.telefone || '';
-        let formObs = editingTerm?.observacoes || '';
-        let draftItems = editingTerm
-          ? (editingTerm.itens || []).map((it) => ({ ...it, marceneiroIds: [...(it.marceneiroIds || [])] }))
-          : [createEmptyItem(draftPreloadItem)];
-        draftPreloadItem = null;
+        const targetDraftKey = editingTerm?.id || 'new';
 
-        function drawForm() {
+        if (!persistedSalesUi.draft || persistedSalesUi.draft.key !== targetDraftKey || draftPreloadItem) {
+          persistedSalesUi.draft = {
+            key: targetDraftKey,
+            formCliente: editingTerm?.cliente || '',
+            formPedido: editingTerm?.numeroPedido || '',
+            formPrazo: editingTerm?.prazo || getLocalDateStr(),
+            formTelefone: editingTerm?.telefone || '',
+            formObs: editingTerm?.observacoes || '',
+            draftItems: editingTerm
+              ? (editingTerm.itens || []).map((it) => ({ ...it, marceneiroIds: [...(it.marceneiroIds || [])] }))
+              : [],
+            builder: createEmptyItem(draftPreloadItem),
+            editingItemIdx: null,
+            moveisOpen: false
+          };
+          draftPreloadItem = null;
+        }
+
+        const draft = persistedSalesUi.draft;
+
+        function drawForm(focusSelector = null) {
           const customTags = Array.isArray(db.config?.servicosPersonalizados) ? db.config.servicosPersonalizados : [];
           const allServiceTags = [
             ...TERM_SERVICES.map((label) => ({ label, isCustom: false })),
             ...customTags.map((label) => ({ label, isCustom: true }))
           ];
+          const favMoveis = getMoveisFavoriteProducts(db);
+          const curBuilder = draft.builder;
+          const isCurFav = Boolean(
+            String(curBuilder.nomeProduto || '').trim() &&
+            favMoveis.some((f) => normalizeText(f.nomeProduto) === normalizeText(curBuilder.nomeProduto))
+          );
 
           bodyEl.innerHTML = `
-            <form id="term-form" class="card" style="max-width:760px;margin:0 auto;">
+            <form id="term-form" class="card" style="max-width:780px;margin:0 auto;">
               <h2 style="margin:0 0 12px;font-size:1.18rem;font-weight:800;">
                 ${editingTerm ? `✏️ Editar Termo — Pedido #${escapeHtml(editingTerm.numeroPedido)}` : '📝 Novo Termo de Produção'}
               </h2>
@@ -929,28 +970,26 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
               <div class="grid-2">
                 <div class="field">
                   <label for="trm-cliente">Nome do Cliente *</label>
-                  <input id="trm-cliente" type="text" class="input" required value="${escapeHtml(formCliente)}" placeholder="Ex: MARIA" />
+                  <input id="trm-cliente" type="text" class="input" required value="${escapeHtml(draft.formCliente)}" placeholder="Ex: MARIA" />
                 </div>
                 <div class="field">
                   <label for="trm-pedido">Nº do Pedido *</label>
-                  <input id="trm-pedido" type="text" class="input" required value="${escapeHtml(formPedido)}" placeholder="Ex: 116655" />
+                  <input id="trm-pedido" type="text" class="input" required value="${escapeHtml(draft.formPedido)}" placeholder="Ex: 116655" />
                 </div>
               </div>
 
               <div class="grid-2">
                 <div class="field">
                   <label for="trm-prazo">Prazo de Entrega *</label>
-                  <input id="trm-prazo" type="date" class="input" required value="${escapeHtml(formPrazo)}" />
+                  <input id="trm-prazo" type="date" class="input" required value="${escapeHtml(draft.formPrazo)}" />
                 </div>
                 <div class="field">
                   <label for="trm-tel">Telefone (opcional)</label>
-                  <input id="trm-tel" type="text" class="input" value="${escapeHtml(formTelefone)}" placeholder="Ex: (31) 99999-9999" />
+                  <input id="trm-tel" type="text" class="input" value="${escapeHtml(draft.formTelefone)}" placeholder="Ex: (31) 99999-9999" />
                 </div>
               </div>
 
-              <div class="section-title" style="margin-top:8px;">Produtos / Serviços do Termo (${draftItems.length})</div>
-
-              <div style="margin-bottom:12px;">
+              <div style="margin:6px 0 12px;">
                 <div class="grid-2" style="gap:8px;">
                   <label class="btn btn-soft-blue btn-sm" style="cursor:pointer;">
                     📸 PRINT DO PEDIDO
@@ -961,231 +1000,527 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                   </button>
                 </div>
                 <div class="text-muted" style="font-size:0.76rem;font-weight:600;text-align:center;margin-top:4px;">
-                  Envie um print ou cole (Ctrl+V) texto/imagem — lê apenas <strong>nome</strong> e <strong>quantidade</strong> (com opção de deletar).
+                  Envie um print ou cole (Ctrl+V) texto/imagem — os itens vão direto para a lista abaixo.
                 </div>
               </div>
 
-              <div id="trm-items-wrap" class="stack" style="margin-bottom:12px;">
-                ${draftItems.map((it, idx) => `
-                  <div class="card" style="background:var(--surface-alt);padding:12px;" data-item-idx="${idx}">
-                    <div class="row-between" style="margin-bottom:8px;">
-                      <span class="fw-800" style="font-size:0.9rem;">Item ${idx + 1}</span>
-                      ${draftItems.length > 1 ? `<button type="button" class="btn btn-outline btn-sm btn-rm-item" data-idx="${idx}" style="color:var(--red);border-color:#FCA5A5;">Remover</button>` : ''}
-                    </div>
+              <!-- PAINEL ÚNICO: ADICIONAR PRODUTO À LISTA -->
+              <div class="card" style="background:var(--surface-alt);padding:12px;margin-bottom:14px;border:1.5px solid var(--border);">
+                <div class="row-between" style="margin-bottom:10px;">
+                  <span class="fw-800" style="font-size:0.98rem;color:var(--blue);">
+                    ${draft.editingItemIdx !== null ? `✏️ Editando Item #${draft.editingItemIdx + 1} da Lista` : '➕ Adicionar Produto à Lista'}
+                  </span>
+                  ${draft.editingItemIdx !== null ? `
+                    <button type="button" class="btn btn-outline btn-sm" id="trm-cancel-item-edit">Cancelar edição</button>
+                  ` : ''}
+                </div>
 
-                    <div class="field" style="margin-bottom:8px;">
-                      <label>Buscar do Catálogo (opcional)</label>
-                      <select class="select trm-pick-cat" data-idx="${idx}">
-                        <option value="">— Escolher produto cadastrado ou digitar abaixo —</option>
-                        ${activeProducts.map((p) => `
-                          <option value="${p.id}" ${it.produtoId === p.id ? 'selected' : ''}>
-                            ${escapeHtml(p.nome)} (${escapeHtml(p.unidade)})
-                          </option>
-                        `).join('')}
-                      </select>
-                    </div>
+                <!-- TAGS & MÓVEIS FAVORITOS -->
+                <div class="field" style="margin-bottom:10px;">
+                  <label>Tags (toque em 🪑 Móveis para abrir Produtos Favoritos)</label>
+                  <div class="chip-row" style="margin-bottom:6px;">
+                    ${allServiceTags.map(({ label, isCustom }) => {
+                      const isMoveis = label === 'Móveis';
+                      const active = curBuilder.servico === label || (isMoveis && draft.moveisOpen);
+                      return `
+                        <span style="display:inline-flex;align-items:center;gap:2px;">
+                          <button type="button" class="chip trm-srv-chip ${active ? 'active' : ''}" data-srv="${escapeHtml(label)}" style="min-height:32px;padding:4px 10px;font-size:0.8rem;">
+                            ${isMoveis ? `🪑 Móveis (${favMoveis.length})` : escapeHtml(label)}
+                          </button>
+                          ${isCustom ? `<button type="button" class="btn btn-outline btn-sm trm-del-srv-tag" data-tag="${escapeHtml(label)}" title="Excluir tag" style="min-height:26px;padding:0 6px;font-size:0.72rem;border-radius:999px;color:var(--red);border-color:#FCA5A5;">×</button>` : ''}
+                        </span>
+                      `;
+                    }).join('')}
+                  </div>
 
-                    <div class="field" style="margin-bottom:8px;">
-                      <label>Nome do Produto *</label>
-                      <input type="text" class="input trm-it-nome" data-idx="${idx}" required value="${escapeHtml(it.nomeProduto)}" placeholder="Ex: PORTA MODELO H 80X2,10" />
-                    </div>
-
-                    <div class="grid-2">
-                      <div class="field" style="margin-bottom:8px;">
-                        <label>Qtd *</label>
-                        <input type="number" min="0.01" step="any" class="input trm-it-qty" data-idx="${idx}" required value="${it.quantidade}" />
+                  ${(draft.moveisOpen || curBuilder.servico === 'Móveis') ? `
+                    <div id="trm-moveis-box" style="background:#fff;border:1.5px solid #BFDBFE;border-radius:12px;padding:10px;margin:8px 0;">
+                      <div class="row-between" style="margin-bottom:8px;gap:8px;flex-wrap:wrap;">
+                        <span class="fw-800" style="font-size:0.86rem;color:var(--blue);">
+                          🪑 Móveis — Produtos Favoritos (${favMoveis.length})
+                        </span>
+                        <button type="button" class="btn btn-outline btn-sm" id="trm-close-moveis" style="min-height:26px;padding:2px 8px;font-size:0.75rem;">Ocultar</button>
                       </div>
-                      <div class="field" style="margin-bottom:8px;">
-                        <label>Unidade</label>
-                        <select class="select trm-it-un" data-idx="${idx}">
-                          ${UNITS.map((u) => `<option value="${u}" ${it.unidade === u ? 'selected' : ''}>${u}</option>`).join('')}
-                        </select>
-                      </div>
-                    </div>
 
-                    <div class="field" style="margin-bottom:8px;">
-                      <label>Foto do Produto (opcional)</label>
-                      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                        ${it.foto ? `<img src="${it.foto}" alt="" style="width:68px;height:68px;object-fit:cover;border-radius:10px;border:1px solid var(--border);background:#fff;" />` : ''}
-                        <label class="btn btn-outline btn-sm" style="cursor:pointer;">
-                          📷 ${it.foto ? 'Trocar foto' : 'Inserir foto'}
-                          <input type="file" accept="image/*" capture="environment" class="trm-it-photo" data-idx="${idx}" style="display:none;" />
-                        </label>
-                        ${it.foto ? `<button type="button" class="btn btn-outline btn-sm trm-rm-photo" data-idx="${idx}" style="color:var(--red);border-color:#FCA5A5;">Remover foto</button>` : ''}
-                      </div>
-                    </div>
+                      ${favMoveis.length === 0 ? `
+                        <div class="text-muted" style="font-size:0.82rem;font-weight:600;padding:4px 0 8px;">
+                          Nenhum produto favorito em Móveis ainda. Digite ou escolha um produto abaixo e toque em <strong>☆ Favoritar</strong> (ou adicione rápido aqui):
+                        </div>
+                      ` : `
+                        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+                          ${favMoveis.map((fav) => `
+                            <div style="display:inline-flex;align-items:center;gap:4px;background:#EFF6FF;border:1px solid #93C5FD;border-radius:999px;padding:3px 6px 3px 10px;">
+                              <button type="button" class="trm-fav-fill" data-fav-id="${escapeHtml(fav.id)}" title="Carregar no formulário para ajustar Qtd" style="background:none;border:none;font-weight:800;font-size:0.8rem;color:#1E3A8A;cursor:pointer;padding:2px 0;">
+                                ⭐ ${escapeHtml(fav.nomeProduto)} <span style="opacity:0.7;font-weight:700;">(${escapeHtml(fav.unidade || 'UN')})</span>
+                              </button>
+                              <button type="button" class="btn btn-primary btn-sm trm-fav-quick-add" data-fav-id="${escapeHtml(fav.id)}" title="Adicionar 1 direto na lista" style="min-height:24px;padding:0 8px;font-size:0.74rem;border-radius:999px;">
+                                +1
+                              </button>
+                              <button type="button" class="btn btn-outline btn-sm trm-fav-del" data-fav-id="${escapeHtml(fav.id)}" title="Remover dos favoritos" style="min-height:22px;padding:0 6px;font-size:0.72rem;border-radius:999px;color:var(--red);border-color:#FCA5A5;background:#fff;">
+                                ×
+                              </button>
+                            </div>
+                          `).join('')}
+                        </div>
+                      `}
 
-                    <div class="field" style="margin-bottom:8px;">
-                      <label>Serviço (opcional) — toque para selecionar ou salve sua tag personalizada</label>
-                      <div class="chip-row" style="margin-bottom:6px;">
-                        ${allServiceTags.map(({ label, isCustom }) => `
-                          <span style="display:inline-flex;align-items:center;gap:2px;">
-                            <button type="button" class="chip trm-srv-chip ${it.servico === label ? 'active' : ''}" data-idx="${idx}" data-srv="${escapeHtml(label)}" style="min-height:32px;padding:4px 10px;font-size:0.78rem;">
-                              ${escapeHtml(label)}
-                            </button>
-                            ${isCustom ? `<button type="button" class="btn btn-outline btn-sm trm-del-srv-tag" data-tag="${escapeHtml(label)}" title="Excluir tag" style="min-height:26px;padding:0 6px;font-size:0.72rem;border-radius:999px;color:var(--red);border-color:#FCA5A5;">×</button>` : ''}
-                          </span>
-                        `).join('')}
-                      </div>
-                      <div style="display:flex;gap:8px;align-items:stretch;">
-                        <input type="text" class="input trm-it-srv" data-idx="${idx}" value="${escapeHtml(it.servico)}" placeholder="Ex: Instalação + Verniz (se tiver)" style="flex:1;" />
-                        <button type="button" class="btn btn-soft-blue btn-sm trm-add-srv-tag" data-idx="${idx}" style="white-space:nowrap;">+ Salvar tag</button>
+                      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                        <input id="trm-quick-fav-name" type="text" class="input" placeholder="Novo favorito de Móveis (ex: Mesa 2m, Cadeira...)" style="flex:1;min-width:170px;min-height:36px;padding:6px 10px;font-size:0.84rem;" />
+                        <button type="button" class="btn btn-soft-amber btn-sm" id="trm-quick-fav-save" style="min-height:36px;white-space:nowrap;">⭐ + Salvar Favorito</button>
                       </div>
                     </div>
+                  ` : ''}
 
-                    <div class="field" style="margin-bottom:0;">
-                      <label>Medida / Observação do item (opcional)</label>
-                      <input type="text" class="input trm-it-obs" data-idx="${idx}" value="${escapeHtml(it.observacao)}" placeholder="Ex: Dobradiça esquerda, fechadura tetra" />
+                  <div style="display:flex;gap:8px;align-items:stretch;">
+                    <input type="text" id="trm-bld-srv" class="input" value="${escapeHtml(curBuilder.servico)}" placeholder="Tag / Serviço (ex: Móveis, Instalação + Verniz)" style="flex:1;" />
+                    <button type="button" class="btn btn-soft-blue btn-sm" id="trm-add-srv-tag" style="white-space:nowrap;">+ Salvar tag</button>
+                  </div>
+                </div>
+
+                <div class="field" style="margin-bottom:8px;">
+                  <label for="trm-bld-cat">Buscar do Catálogo (opcional)</label>
+                  <select id="trm-bld-cat" class="select">
+                    <option value="">— Escolher produto cadastrado ou digitar abaixo —</option>
+                    ${activeProducts.map((p) => `
+                      <option value="${p.id}" ${curBuilder.produtoId === p.id ? 'selected' : ''}>
+                        ${p.favorito ? '⭐ ' : ''}${escapeHtml(p.nome)} (${escapeHtml(p.unidade)})
+                      </option>
+                    `).join('')}
+                  </select>
+                </div>
+
+                <div class="field" style="margin-bottom:8px;">
+                  <label for="trm-bld-nome">Nome do Produto</label>
+                  <div style="display:flex;gap:6px;align-items:stretch;">
+                    <input id="trm-bld-nome" type="text" class="input" value="${escapeHtml(curBuilder.nomeProduto)}" placeholder="Ex: PORTA MODELO H 80X2,10" style="flex:1;" />
+                    <button type="button" class="btn ${isCurFav ? 'btn-soft-amber' : 'btn-outline'} btn-sm" id="trm-bld-fav-toggle" title="${isCurFav ? 'Remover dos Favoritos (Móveis)' : 'Salvar nos Favoritos (Móveis)'}" style="white-space:nowrap;">
+                      ${isCurFav ? '⭐ Favorito' : '☆ Favoritar'}
+                    </button>
+                  </div>
+                </div>
+
+                <div class="grid-2">
+                  <div class="field" style="margin-bottom:8px;">
+                    <label for="trm-bld-qty">Qtd</label>
+                    <input id="trm-bld-qty" type="number" min="0.01" step="any" class="input" value="${curBuilder.quantidade}" />
+                  </div>
+                  <div class="field" style="margin-bottom:8px;">
+                    <label for="trm-bld-un">Unidade</label>
+                    <select id="trm-bld-un" class="select">
+                      ${UNITS.map((u) => `<option value="${u}" ${curBuilder.unidade === u ? 'selected' : ''}>${u}</option>`).join('')}
+                    </select>
+                  </div>
+                </div>
+
+                <div class="grid-2" style="align-items:end;margin-bottom:10px;">
+                  <div class="field" style="margin-bottom:0;">
+                    <label for="trm-bld-obs">Medida / Observação do item (opcional)</label>
+                    <input id="trm-bld-obs" type="text" class="input" value="${escapeHtml(curBuilder.observacao)}" placeholder="Ex: Dobradiça esquerda, madeira maciça" />
+                  </div>
+                  <div class="field" style="margin-bottom:0;">
+                    <label>Foto do Produto (opcional)</label>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                      ${curBuilder.foto ? `<img src="${curBuilder.foto}" alt="" style="width:42px;height:42px;object-fit:cover;border-radius:8px;border:1px solid var(--border);background:#fff;" />` : ''}
+                      <label class="btn btn-outline btn-sm" style="cursor:pointer;">
+                        📷 ${curBuilder.foto ? 'Trocar foto' : 'Inserir foto'}
+                        <input id="trm-bld-photo" type="file" accept="image/*" capture="environment" style="display:none;" />
+                      </label>
+                      ${curBuilder.foto ? `<button type="button" class="btn btn-outline btn-sm" id="trm-bld-rm-photo" style="color:var(--red);border-color:#FCA5A5;">×</button>` : ''}
+                    </div>
+                  </div>
+                </div>
+
+                <button type="button" class="btn btn-primary btn-block" id="trm-push-to-list" style="min-height:46px;font-weight:800;">
+                  ${draft.editingItemIdx !== null ? `💾 ATUALIZAR ITEM #${draft.editingItemIdx + 1} NA LISTA` : '➕ ADICIONAR PRODUTO À LISTA'}
+                </button>
+              </div>
+
+              <!-- LISTA DE PRODUTOS DO TERMO -->
+              <div class="section-title" style="margin-top:4px;margin-bottom:8px;">
+                📋 Lista de Produtos do Termo (${draft.draftItems.length})
+              </div>
+
+              <div id="trm-items-list" class="stack" style="gap:8px;margin-bottom:14px;">
+                ${draft.draftItems.length === 0 ? `
+                  <div class="empty-state" style="padding:14px;">
+                    Nenhum produto adicionado na lista ainda.<br/>
+                    <span style="font-size:0.82rem;">Preencha acima (ou escolha em <strong>🪑 Móveis</strong>) e toque em <strong>➕ ADICIONAR PRODUTO À LISTA</strong>.</span>
+                  </div>
+                ` : draft.draftItems.map((it, idx) => `
+                  <div class="card" style="padding:10px 12px;border:1.5px solid ${draft.editingItemIdx === idx ? 'var(--blue)' : 'var(--border)'};background:${draft.editingItemIdx === idx ? '#EFF6FF' : '#fff'};">
+                    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                      <span class="fw-800" style="min-width:24px;height:24px;border-radius:999px;background:var(--surface-alt);display:inline-flex;align-items:center;justify-content:center;font-size:0.78rem;color:var(--text-muted);">${idx + 1}</span>
+                      ${it.foto ? `<img src="${it.foto}" alt="" style="width:44px;height:44px;object-fit:cover;border-radius:8px;border:1px solid var(--border);flex-shrink:0;" />` : ''}
+                      <div style="flex:1;min-width:160px;">
+                        <div class="fw-800" style="font-size:0.95rem;">${escapeHtml(it.nomeProduto)}</div>
+                        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:2px;">
+                          ${it.servico && it.servico !== 'Sem serviço' ? `<span class="status-pill status-blue" style="font-size:0.72rem;padding:2px 8px;">${it.servico === 'Móveis' ? '🪑 ' : '🏷️ '}${escapeHtml(it.servico)}</span>` : ''}
+                          ${it.observacao ? `<span class="text-muted" style="font-size:0.78rem;font-weight:600;">📝 ${escapeHtml(it.observacao)}</span>` : ''}
+                        </div>
+                      </div>
+                      <div style="display:flex;align-items:center;gap:4px;">
+                        <button type="button" class="btn btn-outline btn-sm trm-list-dec" data-idx="${idx}" style="min-width:30px;padding:0 8px;font-weight:800;">−</button>
+                        <span class="fw-800" style="min-width:56px;text-align:center;font-size:0.9rem;">${formatNumber(it.quantidade)} ${escapeHtml(it.unidade || 'UN')}</span>
+                        <button type="button" class="btn btn-outline btn-sm trm-list-inc" data-idx="${idx}" style="min-width:30px;padding:0 8px;font-weight:800;">+</button>
+                      </div>
+                      <div style="display:flex;gap:4px;">
+                        <button type="button" class="btn btn-outline btn-sm trm-list-edit" data-idx="${idx}" title="Editar detalhes do item">✏️</button>
+                        <button type="button" class="btn btn-outline btn-sm trm-list-del" data-idx="${idx}" title="Remover da lista" style="color:var(--red);border-color:#FCA5A5;">🗑️</button>
+                      </div>
                     </div>
                   </div>
                 `).join('')}
               </div>
 
-              <button type="button" class="btn btn-soft-blue btn-block" id="trm-add-item" style="margin-bottom:14px;">
-                + ADICIONAR OUTRO PRODUTO
-              </button>
-
               <div class="field">
                 <label for="trm-obs">Observações Gerais (opcional)</label>
-                <textarea id="trm-obs" class="textarea" placeholder="Informações adicionais para a fábrica">${escapeHtml(formObs)}</textarea>
+                <textarea id="trm-obs" class="textarea" placeholder="Informações adicionais para a fábrica">${escapeHtml(draft.formObs)}</textarea>
               </div>
 
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <button type="button" class="btn btn-outline" id="trm-cancel-form">Cancelar</button>
                 <button type="submit" class="btn btn-success btn-lg" style="flex:1;">
-                  💾 SALVAR TERMO DE PRODUÇÃO
+                  💾 SALVAR TERMO DE PRODUÇÃO (${draft.draftItems.length})
                 </button>
               </div>
             </form>
           `;
 
-          const syncHeaderFields = () => {
-            formCliente = document.getElementById('trm-cliente')?.value || '';
-            formPedido = document.getElementById('trm-pedido')?.value || '';
-            formPrazo = document.getElementById('trm-prazo')?.value || '';
-            formTelefone = document.getElementById('trm-tel')?.value || '';
-            formObs = document.getElementById('trm-obs')?.value || '';
+          const syncInputsToDraft = () => {
+            draft.formCliente = document.getElementById('trm-cliente')?.value ?? draft.formCliente;
+            draft.formPedido = document.getElementById('trm-pedido')?.value ?? draft.formPedido;
+            draft.formPrazo = document.getElementById('trm-prazo')?.value ?? draft.formPrazo;
+            draft.formTelefone = document.getElementById('trm-tel')?.value ?? draft.formTelefone;
+            draft.formObs = document.getElementById('trm-obs')?.value ?? draft.formObs;
+            const bNome = document.getElementById('trm-bld-nome');
+            const bQty = document.getElementById('trm-bld-qty');
+            const bUn = document.getElementById('trm-bld-un');
+            const bSrv = document.getElementById('trm-bld-srv');
+            const bObs = document.getElementById('trm-bld-obs');
+            if (bNome) draft.builder.nomeProduto = bNome.value;
+            if (bQty) draft.builder.quantidade = Number(bQty.value) || 0;
+            if (bUn) draft.builder.unidade = bUn.value;
+            if (bSrv) draft.builder.servico = bSrv.value;
+            if (bObs) draft.builder.observacao = bObs.value;
           };
 
-          bodyEl.querySelectorAll('.trm-pick-cat').forEach((sel) => {
-            sel.addEventListener('change', () => {
-              syncHeaderFields();
-              const idx = Number(sel.dataset.idx);
-              const p = prodMap.get(sel.value);
-              if (p) {
-                draftItems[idx].produtoId = p.id;
-                draftItems[idx].nomeProduto = p.nome;
-                draftItems[idx].setor = p.setor;
-                draftItems[idx].unidade = p.unidade || 'UN';
-                if (!draftItems[idx].foto && p.foto) draftItems[idx].foto = p.foto;
-              } else {
-                draftItems[idx].produtoId = null;
+          const pushBuilderToList = () => {
+            syncInputsToDraft();
+            const nome = String(draft.builder.nomeProduto || '').trim();
+            const qty = Number(draft.builder.quantidade);
+            if (!nome) {
+              showToast('Informe ou escolha o nome do produto antes de adicionar à lista.', 'warning');
+              document.getElementById('trm-bld-nome')?.focus();
+              return false;
+            }
+            if (!Number.isFinite(qty) || qty <= 0) {
+              showToast('Informe uma quantidade maior que zero.', 'warning');
+              document.getElementById('trm-bld-qty')?.focus();
+              return false;
+            }
+
+            const itemObj = {
+              ...draft.builder,
+              id: draft.builder.id || generateId('it'),
+              nomeProduto: nome,
+              quantidade: qty,
+              unidade: String(draft.builder.unidade || 'UN').trim(),
+              servico: String(draft.builder.servico || '').trim(),
+              observacao: String(draft.builder.observacao || '').trim()
+            };
+
+            if (draft.editingItemIdx !== null && draft.draftItems[draft.editingItemIdx]) {
+              draft.draftItems[draft.editingItemIdx] = itemObj;
+              draft.editingItemIdx = null;
+              showToast('✅ Item atualizado na lista!');
+            } else {
+              draft.draftItems.push(itemObj);
+              showToast(`➕ "${nome}" adicionado à lista!`);
+            }
+            draft.builder = createEmptyItem();
+            drawForm('#trm-bld-nome');
+            return true;
+          };
+
+          // Sync live typing
+          document.getElementById('trm-cliente')?.addEventListener('input', (e) => { draft.formCliente = e.target.value; });
+          document.getElementById('trm-pedido')?.addEventListener('input', (e) => { draft.formPedido = e.target.value; });
+          document.getElementById('trm-prazo')?.addEventListener('change', (e) => { draft.formPrazo = e.target.value; });
+          document.getElementById('trm-tel')?.addEventListener('input', (e) => { draft.formTelefone = e.target.value; });
+          document.getElementById('trm-obs')?.addEventListener('input', (e) => { draft.formObs = e.target.value; });
+          document.getElementById('trm-bld-nome')?.addEventListener('input', (e) => { draft.builder.nomeProduto = e.target.value; });
+          document.getElementById('trm-bld-qty')?.addEventListener('input', (e) => { draft.builder.quantidade = Number(e.target.value) || 0; });
+          document.getElementById('trm-bld-un')?.addEventListener('change', (e) => { draft.builder.unidade = e.target.value; });
+          document.getElementById('trm-bld-srv')?.addEventListener('input', (e) => { draft.builder.servico = e.target.value; });
+          document.getElementById('trm-bld-obs')?.addEventListener('input', (e) => { draft.builder.observacao = e.target.value; });
+
+          // Enter key in builder inputs adds to list instead of submitting whole form
+          ['trm-bld-nome', 'trm-bld-qty', 'trm-bld-srv', 'trm-bld-obs'].forEach((fid) => {
+            document.getElementById(fid)?.addEventListener('keydown', (e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                pushBuilderToList();
               }
+            });
+          });
+
+          document.getElementById('trm-bld-cat')?.addEventListener('change', (e) => {
+            syncInputsToDraft();
+            const p = prodMap.get(e.target.value);
+            if (p) {
+              draft.builder.produtoId = p.id;
+              draft.builder.nomeProduto = p.nome;
+              draft.builder.setor = p.setor;
+              draft.builder.unidade = p.unidade || 'UN';
+              if (p.foto) draft.builder.foto = p.foto;
+              if (p.favorito && !draft.builder.servico) draft.builder.servico = 'Móveis';
+              drawForm('#trm-bld-qty');
+            } else {
+              draft.builder.produtoId = null;
+            }
+          });
+
+          document.getElementById('trm-bld-photo')?.addEventListener('change', async (e) => {
+            const f = e.target.files?.[0];
+            if (!f) return;
+            syncInputsToDraft();
+            try {
+              const compressed = await compressImageFile(f, 640);
+              const uploaded = await uploadOrKeepPhoto(compressed, 'termo');
+              draft.builder.foto = uploaded;
               drawForm();
-            });
+            } catch {
+              showToast('Não foi possível processar a foto.', 'error');
+            }
           });
 
-          bodyEl.querySelectorAll('.trm-it-nome').forEach((el) => {
-            el.addEventListener('input', () => {
-              draftItems[Number(el.dataset.idx)].nomeProduto = el.value;
-            });
+          document.getElementById('trm-bld-rm-photo')?.addEventListener('click', () => {
+            syncInputsToDraft();
+            draft.builder.foto = '';
+            drawForm();
           });
 
-          bodyEl.querySelectorAll('.trm-it-qty').forEach((el) => {
-            el.addEventListener('input', () => {
-              draftItems[Number(el.dataset.idx)].quantidade = Number(el.value) || 0;
-            });
-          });
-
-          bodyEl.querySelectorAll('.trm-it-un').forEach((el) => {
-            el.addEventListener('change', () => {
-              draftItems[Number(el.dataset.idx)].unidade = el.value;
-            });
-          });
-
-          bodyEl.querySelectorAll('.trm-it-photo').forEach((inp) => {
-            inp.addEventListener('change', async (e) => {
-              const f = e.target.files?.[0];
-              if (!f) return;
-              syncHeaderFields();
-              const idx = Number(inp.dataset.idx);
-              try {
-                const compressed = await compressImageFile(f, 640);
-                const uploaded = await uploadOrKeepPhoto(compressed, 'termo');
-                draftItems[idx].foto = uploaded;
-                drawForm();
-              } catch {
-                showToast('Não foi possível processar a foto.', 'error');
-              }
-            });
-          });
-
-          bodyEl.querySelectorAll('.trm-rm-photo').forEach((btn) => {
-            btn.addEventListener('click', () => {
-              syncHeaderFields();
-              draftItems[Number(btn.dataset.idx)].foto = '';
-              drawForm();
-            });
-          });
-
-          bodyEl.querySelectorAll('.trm-it-srv').forEach((el) => {
-            el.addEventListener('input', () => {
-              draftItems[Number(el.dataset.idx)].servico = el.value;
-            });
-          });
-
+          // Service tags & Móveis drawer
           bodyEl.querySelectorAll('.trm-srv-chip').forEach((btn) => {
             btn.addEventListener('click', () => {
-              syncHeaderFields();
-              const idx = Number(btn.dataset.idx);
-              draftItems[idx].servico = btn.dataset.srv;
+              syncInputsToDraft();
+              const srv = btn.dataset.srv;
+              if (srv === 'Móveis') {
+                if (draft.builder.servico === 'Móveis' && draft.moveisOpen) {
+                  draft.moveisOpen = false;
+                  draft.builder.servico = '';
+                } else {
+                  draft.builder.servico = 'Móveis';
+                  draft.moveisOpen = true;
+                }
+              } else {
+                draft.builder.servico = srv;
+              }
               drawForm();
             });
           });
 
-          bodyEl.querySelectorAll('.trm-add-srv-tag').forEach((btn) => {
-            btn.addEventListener('click', async () => {
-              syncHeaderFields();
-              const idx = Number(btn.dataset.idx);
-              const val = String(draftItems[idx].servico || '').trim();
-              if (!val) {
-                showToast('Digite o nome do serviço antes de salvar como tag.', 'warning');
-                return;
-              }
-              const res = await onMutate('SAVE_CUSTOM_SERVICE_TAG', { tag: val });
-              if (res.ok) {
-                showToast(`🏷️ Tag "${val}" salva!`);
-              } else {
-                showToast(res.error || 'Erro ao salvar tag', 'error');
-              }
+          document.getElementById('trm-close-moveis')?.addEventListener('click', () => {
+            syncInputsToDraft();
+            draft.moveisOpen = false;
+            if (draft.builder.servico === 'Móveis') draft.builder.servico = '';
+            drawForm();
+          });
+
+          // Móveis favorites actions
+          bodyEl.querySelectorAll('.trm-fav-fill').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              syncInputsToDraft();
+              const fav = favMoveis.find((f) => f.id === btn.dataset.favId);
+              if (!fav) return;
+              draft.builder.produtoId = fav.produtoId || null;
+              draft.builder.nomeProduto = fav.nomeProduto;
+              draft.builder.unidade = fav.unidade || 'UN';
+              draft.builder.setor = fav.setor || SECTORS.MARCENARIA;
+              draft.builder.servico = 'Móveis';
+              if (fav.foto) draft.builder.foto = fav.foto;
+              drawForm('#trm-bld-qty');
             });
+          });
+
+          bodyEl.querySelectorAll('.trm-fav-quick-add').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              syncInputsToDraft();
+              const fav = favMoveis.find((f) => f.id === btn.dataset.favId);
+              if (!fav) return;
+              draft.draftItems.push({
+                id: generateId('it'),
+                produtoId: fav.produtoId || null,
+                nomeProduto: fav.nomeProduto,
+                setor: fav.setor || SECTORS.MARCENARIA,
+                quantidade: 1,
+                unidade: fav.unidade || 'UN',
+                servico: 'Móveis',
+                observacao: '',
+                foto: fav.foto || '',
+                marceneiroIds: []
+              });
+              showToast(`➕ ${fav.nomeProduto} adicionado à lista!`);
+              drawForm();
+            });
+          });
+
+          bodyEl.querySelectorAll('.trm-fav-del').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+              syncInputsToDraft();
+              const fav = favMoveis.find((f) => f.id === btn.dataset.favId);
+              if (!fav) return;
+              const res = await onMutate('REMOVE_FAVORITE_PRODUCT', {
+                id: fav.fromCatalog ? null : fav.id,
+                produtoId: fav.produtoId || null,
+                nomeProduto: fav.nomeProduto
+              });
+              if (res.ok) showToast(`Removido dos favoritos: ${fav.nomeProduto}`);
+            });
+          });
+
+          document.getElementById('trm-quick-fav-save')?.addEventListener('click', async () => {
+            syncInputsToDraft();
+            const qName = document.getElementById('trm-quick-fav-name')?.value.trim();
+            const nomeToSave = qName || String(draft.builder.nomeProduto || '').trim();
+            if (!nomeToSave) {
+              showToast('Digite o nome do móvel para salvar nos favoritos.', 'warning');
+              document.getElementById('trm-quick-fav-name')?.focus();
+              return;
+            }
+            const res = await onMutate('SAVE_FAVORITE_PRODUCT', {
+              produtoId: qName ? null : draft.builder.produtoId,
+              nomeProduto: nomeToSave,
+              unidade: qName ? 'UN' : (draft.builder.unidade || 'UN'),
+              setor: qName ? SECTORS.MARCENARIA : (draft.builder.setor || SECTORS.MARCENARIA),
+              foto: qName ? '' : (draft.builder.foto || '')
+            });
+            if (res.ok) {
+              draft.moveisOpen = true;
+              showToast(`⭐ "${nomeToSave}" salvo em Móveis (Favoritos)!`);
+            } else {
+              showToast(res.error || 'Erro ao favoritar', 'error');
+            }
+          });
+
+          document.getElementById('trm-bld-fav-toggle')?.addEventListener('click', async () => {
+            syncInputsToDraft();
+            const nome = String(draft.builder.nomeProduto || '').trim();
+            if (!nome) {
+              showToast('Digite ou selecione o produto primeiro para favoritar.', 'warning');
+              document.getElementById('trm-bld-nome')?.focus();
+              return;
+            }
+            const existingFav = favMoveis.find((f) => normalizeText(f.nomeProduto) === normalizeText(nome));
+            if (existingFav) {
+              const res = await onMutate('REMOVE_FAVORITE_PRODUCT', {
+                id: existingFav.fromCatalog ? null : existingFav.id,
+                produtoId: existingFav.produtoId || null,
+                nomeProduto: existingFav.nomeProduto
+              });
+              if (res.ok) showToast(`Removido dos favoritos: ${nome}`);
+            } else {
+              const res = await onMutate('SAVE_FAVORITE_PRODUCT', {
+                produtoId: draft.builder.produtoId || null,
+                nomeProduto: nome,
+                unidade: draft.builder.unidade || 'UN',
+                setor: draft.builder.setor || SECTORS.MARCENARIA,
+                foto: draft.builder.foto || ''
+              });
+              if (res.ok) {
+                draft.moveisOpen = true;
+                showToast(`⭐ "${nome}" salvo nos favoritos de Móveis!`);
+              }
+            }
+          });
+
+          document.getElementById('trm-add-srv-tag')?.addEventListener('click', async () => {
+            syncInputsToDraft();
+            const val = String(draft.builder.servico || '').trim();
+            if (!val) {
+              showToast('Digite o nome da tag/serviço antes de salvar.', 'warning');
+              return;
+            }
+            const res = await onMutate('SAVE_CUSTOM_SERVICE_TAG', { tag: val });
+            if (res.ok) {
+              showToast(`🏷️ Tag "${val}" salva!`);
+            } else {
+              showToast(res.error || 'Erro ao salvar tag', 'error');
+            }
           });
 
           bodyEl.querySelectorAll('.trm-del-srv-tag').forEach((btn) => {
             btn.addEventListener('click', async () => {
-              syncHeaderFields();
+              syncInputsToDraft();
               const tag = btn.dataset.tag;
               const res = await onMutate('REMOVE_CUSTOM_SERVICE_TAG', { tag });
               if (res.ok) showToast(`Tag "${tag}" removida.`);
             });
           });
 
-          bodyEl.querySelectorAll('.trm-it-obs').forEach((el) => {
-            el.addEventListener('input', () => {
-              draftItems[Number(el.dataset.idx)].observacao = el.value;
+          document.getElementById('trm-push-to-list')?.addEventListener('click', pushBuilderToList);
+
+          document.getElementById('trm-cancel-item-edit')?.addEventListener('click', () => {
+            syncInputsToDraft();
+            draft.editingItemIdx = null;
+            draft.builder = createEmptyItem();
+            drawForm();
+          });
+
+          // List item actions (- / + / Edit / Delete)
+          bodyEl.querySelectorAll('.trm-list-dec').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              syncInputsToDraft();
+              const idx = Number(btn.dataset.idx);
+              const it = draft.draftItems[idx];
+              if (!it) return;
+              if (it.quantidade > 1) {
+                it.quantidade = Number((it.quantidade - 1).toFixed(2));
+                drawForm();
+              }
             });
           });
 
-          bodyEl.querySelectorAll('.btn-rm-item').forEach((btn) => {
+          bodyEl.querySelectorAll('.trm-list-inc').forEach((btn) => {
             btn.addEventListener('click', () => {
-              syncHeaderFields();
-              draftItems.splice(Number(btn.dataset.idx), 1);
+              syncInputsToDraft();
+              const idx = Number(btn.dataset.idx);
+              const it = draft.draftItems[idx];
+              if (!it) return;
+              it.quantidade = Number(((Number(it.quantidade) || 0) + 1).toFixed(2));
+              drawForm();
+            });
+          });
+
+          bodyEl.querySelectorAll('.trm-list-edit').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              syncInputsToDraft();
+              const idx = Number(btn.dataset.idx);
+              const it = draft.draftItems[idx];
+              if (!it) return;
+              draft.editingItemIdx = idx;
+              draft.builder = { ...it, marceneiroIds: [...(it.marceneiroIds || [])] };
+              drawForm('#trm-bld-nome');
+            });
+          });
+
+          bodyEl.querySelectorAll('.trm-list-del').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              syncInputsToDraft();
+              const idx = Number(btn.dataset.idx);
+              draft.draftItems.splice(idx, 1);
+              if (draft.editingItemIdx === idx) {
+                draft.editingItemIdx = null;
+                draft.builder = createEmptyItem();
+              } else if (draft.editingItemIdx !== null && draft.editingItemIdx > idx) {
+                draft.editingItemIdx -= 1;
+              }
               drawForm();
             });
           });
 
           const openImportReviewModal = ({ imageFile = null, initialText = '' }) => {
-            syncHeaderFields();
+            syncInputsToDraft();
             let parsedRows = [];
             let rawText = initialText || '';
 
@@ -1219,7 +1554,7 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                     </details>
                   ` : ''}
                   <button type="button" class="btn btn-success btn-block btn-lg" id="ocr-confirm">
-                    ✅ ADICIONAR ITENS AO TERMO
+                    ✅ ADICIONAR ITENS À LISTA
                   </button>
                 </div>
               `,
@@ -1324,17 +1659,16 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                     showToast('Adicione pelo menos um item válido.', 'warning');
                     return;
                   }
-                  const hasOnlyBlank = draftItems.length === 1 && !String(draftItems[0].nomeProduto || '').trim();
                   const newItems = valid.map((r) => createEmptyItem({
                     nomeProduto: r.nomeProduto,
                     quantidade: r.quantidade,
                     setor: SECTORS.MARCENARIA,
                     unidade: 'UN'
                   }));
-                  draftItems = hasOnlyBlank ? newItems : [...draftItems, ...newItems];
+                  draft.draftItems = [...draft.draftItems, ...newItems];
                   closeModal();
                   drawForm();
-                  showToast(`✅ ${newItems.length} item(ns) importado(s)!`);
+                  showToast(`✅ ${newItems.length} item(ns) adicionado(s) à lista!`);
                 });
               }
             });
@@ -1394,32 +1728,65 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
             }
           });
 
-          document.getElementById('trm-add-item')?.addEventListener('click', () => {
-            syncHeaderFields();
-            draftItems.push(createEmptyItem());
-            drawForm();
-          });
-
           document.getElementById('trm-cancel-form')?.addEventListener('click', () => {
             editingTerm = null;
+            persistedSalesUi.editingTerm = null;
+            persistedSalesUi.draft = null;
             setTab('termos');
           });
 
           document.getElementById('term-form')?.addEventListener('submit', async (e) => {
             e.preventDefault();
-            syncHeaderFields();
+            syncInputsToDraft();
+
+            // Se o usuário digitou um item no formulário e esqueceu de clicar em "+ Adicionar à lista", inclui automaticamente
+            const pendingNome = String(draft.builder.nomeProduto || '').trim();
+            if (pendingNome) {
+              const pendingQty = Number(draft.builder.quantidade);
+              if (!Number.isFinite(pendingQty) || pendingQty <= 0) {
+                showToast('Informe uma quantidade válida para o produto digitado.', 'warning');
+                document.getElementById('trm-bld-qty')?.focus();
+                return;
+              }
+              const pendingObj = {
+                ...draft.builder,
+                id: draft.builder.id || generateId('it'),
+                nomeProduto: pendingNome,
+                quantidade: pendingQty,
+                unidade: String(draft.builder.unidade || 'UN').trim(),
+                servico: String(draft.builder.servico || '').trim(),
+                observacao: String(draft.builder.observacao || '').trim()
+              };
+              if (draft.editingItemIdx !== null && draft.draftItems[draft.editingItemIdx]) {
+                draft.draftItems[draft.editingItemIdx] = pendingObj;
+              } else {
+                draft.draftItems.push(pendingObj);
+              }
+              draft.builder = createEmptyItem();
+              draft.editingItemIdx = null;
+            }
+
+            if (draft.draftItems.length === 0) {
+              showToast('Adicione pelo menos um produto à lista antes de salvar.', 'warning');
+              document.getElementById('trm-bld-nome')?.focus();
+              return;
+            }
+
             const res = await onMutate('SAVE_PRODUCTION_TERM', {
               id: editingTerm?.id,
-              cliente: formCliente.trim(),
-              numeroPedido: formPedido.trim(),
-              prazo: formPrazo,
-              telefone: formTelefone.trim(),
-              observacoes: formObs.trim(),
-              itens: draftItems
+              cliente: draft.formCliente.trim(),
+              numeroPedido: draft.formPedido.trim(),
+              prazo: draft.formPrazo,
+              telefone: draft.formTelefone.trim(),
+              observacoes: draft.formObs.trim(),
+              itens: draft.draftItems
             });
 
             if (res.ok) {
               editingTerm = null;
+              persistedSalesUi.editingTerm = null;
+              persistedSalesUi.draft = null;
+              persistedSalesUi.activeTab = 'termos';
               showToast('✅ Termo de Produção salvo e enviado para a fábrica!');
               activeTab = 'termos';
               openPrintTermView(res.termo);
@@ -1427,6 +1794,10 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
               showToast(res.error || 'Erro ao salvar termo', 'error');
             }
           });
+
+          if (focusSelector) {
+            document.querySelector(focusSelector)?.focus();
+          }
         }
 
         drawForm();

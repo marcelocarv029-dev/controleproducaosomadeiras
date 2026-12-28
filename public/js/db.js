@@ -111,9 +111,11 @@ export async function loadLocalState() {
   if (!Array.isArray(state.termosProducao)) state.termosProducao = [];
   if (!state.pedidosStatus || typeof state.pedidosStatus !== 'object') state.pedidosStatus = {};
   if (!state.config || typeof state.config !== 'object') {
-    state.config = { metasDiarias: { PRE_MOLDADOS: 0, MARCENARIA: 0 } };
-  } else if (!state.config.metasDiarias) {
-    state.config.metasDiarias = { PRE_MOLDADOS: 0, MARCENARIA: 0 };
+    state.config = { metasDiarias: { PRE_MOLDADOS: 0, MARCENARIA: 0 }, servicosPersonalizados: [], produtosFavoritosMoveis: [] };
+  } else {
+    if (!state.config.metasDiarias) state.config.metasDiarias = { PRE_MOLDADOS: 0, MARCENARIA: 0 };
+    if (!Array.isArray(state.config.servicosPersonalizados)) state.config.servicosPersonalizados = [];
+    if (!Array.isArray(state.config.produtosFavoritosMoveis)) state.config.produtosFavoritosMoveis = [];
   }
 
   // Purga dados de demonstração/fake automaticamente

@@ -84,6 +84,13 @@ export function renderProductsView({ db, onMutate }) {
             </select>
           </div>
 
+          <div style="margin:6px 0 12px;display:flex;align-items:center;gap:8px;">
+            <input type="checkbox" id="pf-favorito" ${existing?.favorito ? 'checked' : ''} style="width:18px;height:18px;cursor:pointer;accent-color:var(--amber);" />
+            <label for="pf-favorito" style="margin:0;font-size:0.88rem;font-weight:700;cursor:pointer;user-select:none;">
+              ⭐ Produto Favorito (aparece na tag Móveis do Termo)
+            </label>
+          </div>
+
           <div class="field">
             <label for="pf-desc">Descrição</label>
             <textarea id="pf-desc" class="textarea" placeholder="Detalhes opcionais">${escapeHtml(existing?.descricao || '')}</textarea>
@@ -133,6 +140,7 @@ export function renderProductsView({ db, onMutate }) {
             unidade: document.getElementById('pf-unidade').value,
             codigo: document.getElementById('pf-codigo').value.trim(),
             estoqueMinimo: Math.max(0, Number(document.getElementById('pf-estoque-min')?.value) || 0),
+            favorito: Boolean(document.getElementById('pf-favorito')?.checked),
             descricao: document.getElementById('pf-desc').value.trim(),
             ativo: document.getElementById('pf-ativo').value === 'true',
             foto: fotoData
@@ -301,6 +309,7 @@ export function renderProductsView({ db, onMutate }) {
                 ${SECTOR_LABELS[p.setor]} • ${escapeHtml(p.codigo || 'S/C')} • ${escapeHtml(p.unidade)}${(Number(p.estoqueMinimo) || 0) > 0 ? ` • Mín: ${formatNumber(p.estoqueMinimo)}` : ''}
               </div>
               <div style="display:flex;gap:8px;margin-top:4px;">
+                <button type="button" class="btn ${p.favorito ? 'btn-soft-amber' : 'btn-outline'} btn-sm btn-fav-prod" data-id="${p.id}" title="${p.favorito ? 'Remover dos Favoritos (Móveis)' : 'Favoritar em Móveis'}">${p.favorito ? '⭐' : '☆'}</button>
                 <button type="button" class="btn btn-outline btn-sm btn-edit-prod" data-id="${p.id}" style="flex:1;">✏️ Editar</button>
                 ${!used ? `
                   <button type="button" class="btn btn-danger btn-sm btn-del-prod" data-id="${p.id}">🗑️</button>
@@ -313,6 +322,17 @@ export function renderProductsView({ db, onMutate }) {
             </div>
           `;
         }).join('');
+
+        gridEl.querySelectorAll('.btn-fav-prod').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const res = await onMutate('TOGGLE_PRODUCT_FAVORITE', { id: btn.dataset.id });
+            if (res.ok) {
+              showToast(res.produto?.favorito ? '⭐ Adicionado aos favoritos (Móveis)!' : 'Removido dos favoritos');
+            } else {
+              showToast(res.error || 'Erro ao favoritar', 'error');
+            }
+          });
+        });
 
         gridEl.querySelectorAll('.btn-edit-prod').forEach((btn) => {
           btn.addEventListener('click', () => {

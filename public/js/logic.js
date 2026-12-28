@@ -45,6 +45,7 @@ export const ROLE_LABELS = {
 
 export const TERM_SERVICES = [
   'Sem serviço',
+  'Móveis',
   'Instalação',
   'Verniz / Pintura',
   'Corte sob medida',
@@ -559,6 +560,9 @@ export function canUserExecuteSyncOp(user, opType) {
     case 'CANCEL_PRODUCTION_TERM':
     case 'SAVE_CUSTOM_SERVICE_TAG':
     case 'REMOVE_CUSTOM_SERVICE_TAG':
+    case 'SAVE_FAVORITE_PRODUCT':
+    case 'REMOVE_FAVORITE_PRODUCT':
+    case 'TOGGLE_PRODUCT_FAVORITE':
       return p === ROLES.VENDEDOR || p === ROLES.PATRAO;
 
     case 'MARK_NOTIFICATIONS_READ':
@@ -1110,6 +1114,48 @@ export function estimateDbPayloadBytes(db) {
   } catch {
     return JSON.stringify(db || {}).length;
   }
+}
+
+export function getMoveisFavoriteProducts(db) {
+  const list = [];
+  const seen = new Set();
+
+  const customFavs = Array.isArray(db?.config?.produtosFavoritosMoveis) ? db.config.produtosFavoritosMoveis : [];
+  for (const fav of customFavs) {
+    if (!fav || !fav.nomeProduto) continue;
+    const key = normalizeText(fav.nomeProduto);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    list.push({
+      id: fav.id || generateId('fav'),
+      produtoId: fav.produtoId || null,
+      nomeProduto: fav.nomeProduto,
+      unidade: fav.unidade || 'UN',
+      setor: fav.setor || SECTORS.MARCENARIA,
+      tag: fav.tag || 'Móveis',
+      foto: fav.foto || '',
+      fromCatalog: false
+    });
+  }
+
+  for (const prod of db?.produtos || []) {
+    if (!prod || prod.ativo === false || !prod.favorito) continue;
+    const key = normalizeText(prod.nome);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    list.push({
+      id: `fav_cat_${prod.id}`,
+      produtoId: prod.id,
+      nomeProduto: prod.nome,
+      unidade: prod.unidade || 'UN',
+      setor: prod.setor || SECTORS.MARCENARIA,
+      tag: 'Móveis',
+      foto: prod.foto || '',
+      fromCatalog: true
+    });
+  }
+
+  return list;
 }
 
 export function filterByPeriod(items, period, customStart = '', customEnd = '', refDate = new Date()) {
@@ -2100,6 +2146,7 @@ export function applySyncOp(db, op) {
         existing.codigo = p.codigo;
         existing.descricao = p.descricao || '';
         existing.estoqueMinimo = estoqueMin;
+        if (p.favorito !== undefined) existing.favorito = Boolean(p.favorito);
         existing.ativo = p.ativo !== undefined ? Boolean(p.ativo) : existing.ativo;
         if (p.foto) existing.foto = p.foto;
         addAuditLog(db, 'produto', existing.id, 'EDITAR', actorId, actorName, anterior, {
@@ -2120,6 +2167,7 @@ export function applySyncOp(db, op) {
           codigo: p.codigo || '',
           descricao: p.descricao || '',
           estoqueMinimo: estoqueMin,
+          favorito: Boolean(p.favorito),
           foto: p.foto || '',
           ativo: p.ativo !== undefined ? Boolean(p.ativo) : true,
           criadoEm: new Date().toISOString()
@@ -2632,6 +2680,98 @@ export function applySyncOp(db, op) {
         ? db.config.servicosPersonalizados
         : []).filter((t) => t !== label);
       result.servicosPersonalizados = db.config.servicosPersonalizados;
+      break;
+    }
+
+    case 'SAVE_FAVORITE_PRODUCT': {
+      const nomeProduto = String(p.nomeProduto || p.nome || '').trim();
+      if (!nomeProduto) return { ok: false, error: 'Informe o nome do produto para favoritar.' };
+      db.config = db.config || { metasDiarias: { PRE_MOLDADOS: 0, MARCENARIA: 0 } };
+      db.config.produtosFavoritosMoveis = Array.isArray(db.config.produtosFavoritosMoveis)
+        ? db.config.produtosFavoritosMoveis
+        : [];
+      const normName = normalizeText(nomeProduto);
+      const existingFav = db.config.produtosFavoritosMoveis.find(
+        (f) => (p.produtoId && f.produtoId === p.produtoId) || normalizeText(f.nomeProduto) === normName
+      );
+      if (existingFav) {
+        existingFav.nomeProduto = nomeProduto;
+        existingFav.unidade = String(p.unidade || existingFav.unidade || 'UN').trim();
+        existingFav.setor = p.setor === SECTORS.PRE_MOLDADOS ? SECTORS.PRE_MOLDADOS : SECTORS.MARCENARIA;
+        existingFav.tag = String(p.tag || existingFav.tag || 'Móveis').trim();
+        if (p.produtoId) existingFav.produtoId = p.produtoId;
+        if (p.foto !== undefined) existingFav.foto = String(p.foto || '').trim();
+        result.favorito = existingFav;
+      } else {
+        const novoFav = {
+          id: p.id || generateId('fav'),
+          produtoId: p.produtoId || null,
+          nomeProduto,
+          unidade: String(p.unidade || 'UN').trim(),
+          setor: p.setor === SECTORS.PRE_MOLDADOS ? SECTORS.PRE_MOLDADOS : SECTORS.MARCENARIA,
+          tag: String(p.tag || 'Móveis').trim(),
+          foto: String(p.foto || '').trim()
+        };
+        db.config.produtosFavoritosMoveis.push(novoFav);
+        result.favorito = novoFav;
+      }
+      if (p.produtoId) {
+        const catProd = (db.produtos || []).find((x) => x.id === p.produtoId);
+        if (catProd) catProd.favorito = true;
+      }
+      result.produtosFavoritosMoveis = db.config.produtosFavoritosMoveis;
+      break;
+    }
+
+    case 'REMOVE_FAVORITE_PRODUCT': {
+      db.config = db.config || { metasDiarias: { PRE_MOLDADOS: 0, MARCENARIA: 0 } };
+      db.config.produtosFavoritosMoveis = Array.isArray(db.config.produtosFavoritosMoveis)
+        ? db.config.produtosFavoritosMoveis
+        : [];
+      const normName = p.nomeProduto ? normalizeText(p.nomeProduto) : '';
+      db.config.produtosFavoritosMoveis = db.config.produtosFavoritosMoveis.filter((f) => {
+        if (p.id && f.id === p.id) return false;
+        if (p.produtoId && f.produtoId === p.produtoId) return false;
+        if (normName && normalizeText(f.nomeProduto) === normName) return false;
+        return true;
+      });
+      if (p.produtoId) {
+        const catProd = (db.produtos || []).find((x) => x.id === p.produtoId);
+        if (catProd) catProd.favorito = false;
+      }
+      result.produtosFavoritosMoveis = db.config.produtosFavoritosMoveis;
+      break;
+    }
+
+    case 'TOGGLE_PRODUCT_FAVORITE': {
+      const existing = (db.produtos || []).find((x) => x.id === p.id);
+      if (!existing) return { ok: false, error: 'Produto não encontrado' };
+      existing.favorito = !existing.favorito;
+      db.config = db.config || { metasDiarias: { PRE_MOLDADOS: 0, MARCENARIA: 0 } };
+      db.config.produtosFavoritosMoveis = Array.isArray(db.config.produtosFavoritosMoveis)
+        ? db.config.produtosFavoritosMoveis
+        : [];
+      if (existing.favorito) {
+        const already = db.config.produtosFavoritosMoveis.some(
+          (f) => f.produtoId === existing.id || normalizeText(f.nomeProduto) === normalizeText(existing.nome)
+        );
+        if (!already) {
+          db.config.produtosFavoritosMoveis.push({
+            id: generateId('fav'),
+            produtoId: existing.id,
+            nomeProduto: existing.nome,
+            unidade: existing.unidade || 'UN',
+            setor: existing.setor || SECTORS.MARCENARIA,
+            tag: 'Móveis',
+            foto: existing.foto || ''
+          });
+        }
+      } else {
+        db.config.produtosFavoritosMoveis = db.config.produtosFavoritosMoveis.filter(
+          (f) => f.produtoId !== existing.id && normalizeText(f.nomeProduto) !== normalizeText(existing.nome)
+        );
+      }
+      result.produto = existing;
       break;
     }
 

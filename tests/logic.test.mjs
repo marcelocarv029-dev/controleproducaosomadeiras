@@ -12,6 +12,8 @@ import {
   SECTORS,
   ROLES,
   PROD_STATUS,
+  TERM_SERVICES,
+  getMoveisFavoriteProducts,
   computeProductionSummary,
   computeDashboardKpis,
   computeOrdersSummary,
@@ -1479,4 +1481,53 @@ test('Banco de longo prazo: arquivamento remove antigos concluídos, mantém pen
 
   const health = computeDatabaseHealth(db);
   assert.equal(health.status, 'OK');
+});
+
+test('Tag Móveis e Produtos Favoritos no Termo de Produção', () => {
+  assert.ok(TERM_SERVICES.includes('Móveis'));
+
+  const db = createTestDatabase();
+  const vendedor = { id: 'usr_v1', nome: 'Vendedor', perfil: ROLES.VENDEDOR, ativo: true };
+  assert.equal(canUserExecuteSyncOp(vendedor, 'SAVE_FAVORITE_PRODUCT'), true);
+  assert.equal(canUserExecuteSyncOp(vendedor, 'REMOVE_FAVORITE_PRODUCT'), true);
+  assert.equal(canUserExecuteSyncOp(vendedor, 'TOGGLE_PRODUCT_FAVORITE'), true);
+
+  // Favoritar produto avulso em Móveis
+  const rFav1 = applySyncOp(db, {
+    opId: 'op_fav_1',
+    type: 'SAVE_FAVORITE_PRODUCT',
+    actorId: vendedor.id,
+    actorName: vendedor.nome,
+    payload: { nomeProduto: 'Guarda-Roupa 6 Portas', unidade: 'UN', setor: SECTORS.MARCENARIA }
+  });
+  assert.equal(rFav1.ok, true);
+
+  // Marcar produto do catálogo como favorito (Móveis)
+  const rToggle = applySyncOp(db, {
+    opId: 'op_fav_2',
+    type: 'TOGGLE_PRODUCT_FAVORITE',
+    actorId: 'usr_admin',
+    payload: { id: 'prd_mesa' }
+  });
+  assert.equal(rToggle.ok, true);
+  assert.equal(db.produtos.find((p) => p.id === 'prd_mesa').favorito, true);
+
+  let favs = getMoveisFavoriteProducts(db);
+  assert.equal(favs.length, 2);
+  assert.ok(favs.some((f) => f.nomeProduto === 'Guarda-Roupa 6 Portas'));
+  assert.ok(favs.some((f) => f.nomeProduto === 'Mesa de Madeira' && f.produtoId === 'prd_mesa'));
+
+  // Remover favorito
+  const rRem = applySyncOp(db, {
+    opId: 'op_fav_3',
+    type: 'REMOVE_FAVORITE_PRODUCT',
+    actorId: vendedor.id,
+    payload: { produtoId: 'prd_mesa', nomeProduto: 'Mesa de Madeira' }
+  });
+  assert.equal(rRem.ok, true);
+  assert.equal(db.produtos.find((p) => p.id === 'prd_mesa').favorito, false);
+
+  favs = getMoveisFavoriteProducts(db);
+  assert.equal(favs.length, 1);
+  assert.equal(favs[0].nomeProduto, 'Guarda-Roupa 6 Portas');
 });

@@ -92,7 +92,9 @@ export function createInitialDatabase() {
       metasDiarias: {
         PRE_MOLDADOS: 0,
         MARCENARIA: 0
-      }
+      },
+      servicosPersonalizados: [],
+      produtosFavoritosMoveis: []
     },
     processedOpIds: [],
     updatedAt: new Date().toISOString()
