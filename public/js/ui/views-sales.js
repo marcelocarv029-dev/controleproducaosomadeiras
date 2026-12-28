@@ -1208,6 +1208,9 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                       <div style="flex:1;min-width:160px;">
                         <div class="fw-800" style="font-size:0.95rem;">${escapeHtml(it.nomeProduto)}</div>
                         <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:2px;">
+                          <button type="button" class="status-pill ${it.setor === SECTORS.PRE_MOLDADOS ? 'status-orange' : 'status-gray'} trm-list-sector" data-idx="${idx}" title="Toque para alternar entre Marcenaria e Pré-Moldados" style="font-size:0.72rem;padding:2px 8px;border:none;cursor:pointer;">
+                            ${it.setor === SECTORS.PRE_MOLDADOS ? '🧱 Pré-Moldados' : '🪵 Marcenaria'} ⇄
+                          </button>
                           ${it.servico && it.servico !== 'Sem serviço' ? `<span class="status-pill status-blue" style="font-size:0.72rem;padding:2px 8px;">${it.servico === 'Móveis' ? '🪑 ' : '🏷️ '}${escapeHtml(it.servico)}</span>` : ''}
                           ${it.observacao ? `<span class="text-muted" style="font-size:0.78rem;font-weight:600;">📝 ${escapeHtml(it.observacao)}</span>` : ''}
                         </div>
@@ -1642,7 +1645,18 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
             drawForm();
           });
 
-          // List item actions (- / + / Edit / Delete)
+          // List item actions (Setor / - / + / Edit / Delete)
+          bodyEl.querySelectorAll('.trm-list-sector').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              syncInputsToDraft();
+              const idx = Number(btn.dataset.idx);
+              const it = draft.draftItems[idx];
+              if (!it) return;
+              it.setor = it.setor === SECTORS.PRE_MOLDADOS ? SECTORS.MARCENARIA : SECTORS.PRE_MOLDADOS;
+              drawForm();
+            });
+          });
+
           bodyEl.querySelectorAll('.trm-list-dec').forEach((btn) => {
             btn.addEventListener('click', () => {
               syncInputsToDraft();

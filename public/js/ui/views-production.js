@@ -529,7 +529,7 @@ export function renderSectorProductionView({ db, user, sector, navigate, onMutat
               </div>
               <div class="stack" style="gap:8px;">
                 ${pendingTerms.map((o) => {
-                  const setorItens = o.itensProgresso.filter((it) => it.setor === sector && it.itemStatus !== 'PRONTO');
+                  const setorItens = o.itensProgresso.filter((it) => it.itemStatus !== 'PRONTO');
                   return `
                     <div style="background:var(--surface);border:1px solid ${o.atrasado ? '#FCA5A5' : 'var(--border)'};border-radius:10px;padding:10px;">
                       <div class="row-between" style="margin-bottom:6px;gap:6px;flex-wrap:wrap;">
@@ -544,13 +544,17 @@ export function renderSectorProductionView({ db, user, sector, navigate, onMutat
                         ${setorItens.map((it) => {
                           const stTone = it.itemStatus === 'PRONTO' ? 'blue' : it.itemStatus === 'PRODUZINDO' ? 'orange' : 'amber';
                           const stLabel = it.itemStatus === 'PRONTO' ? '🔵 PRONTO' : it.itemStatus === 'PRODUZINDO' ? '🟠 EM PRODUÇÃO' : '🟡 AGUARDANDO';
+                          const otherSector = it.setor !== sector;
+                          const otherLabel = it.setor === SECTORS.PRE_MOLDADOS ? '🧱 Pré-Moldados' : '🪵 Marcenaria';
+                          const thisLabel = sector === SECTORS.PRE_MOLDADOS ? 'Pré-Moldados' : 'Marcenaria';
                           return `
-                          <div style="padding:8px;background:var(--surface-alt);border-radius:8px;font-size:0.84rem;font-weight:700;">
+                          <div style="padding:8px;background:var(--surface-alt);border-radius:8px;font-size:0.84rem;font-weight:700;${otherSector ? 'border:1px dashed #F59E0B;' : ''}">
                             <div class="row-between" style="gap:8px;flex-wrap:wrap;align-items:flex-start;">
                               <div style="display:flex;gap:8px;align-items:flex-start;flex:1;min-width:180px;">
                                 ${it.foto ? `<img src="${it.foto}" alt="" style="width:52px;height:52px;object-fit:cover;border-radius:8px;border:1px solid var(--border);flex-shrink:0;" />` : ''}
                                 <div>
                                   <div>${escapeHtml(it.nomeProduto)} — <strong>${formatNumber(it.qtdRestante || it.quantidade)} ${escapeHtml(it.unidade)}</strong> restante(s)</div>
+                                  ${otherSector ? `<div style="font-size:0.75rem;color:var(--amber);margin-top:2px;">⚠️ Item cadastrado em: <strong>${otherLabel}</strong></div>` : ''}
                                   ${it.servico && it.servico !== 'Sem serviço' ? `<div class="text-muted" style="font-size:0.76rem;margin-top:2px;">🔧 ${escapeHtml(it.servico)}</div>` : ''}
                                   ${it.observacao ? `<div class="text-muted" style="font-size:0.76rem;">📝 ${escapeHtml(it.observacao)}</div>` : ''}
                                   ${it.marceneirosNomes?.length ? `<div style="font-size:0.78rem;color:var(--blue);margin-top:2px;">🪚 Marceneiro(s): <strong>${escapeHtml(it.marceneirosNomes.join(', '))}</strong></div>` : ''}
@@ -561,6 +565,15 @@ export function renderSectorProductionView({ db, user, sector, navigate, onMutat
 
                             ${isMarcenaria && canProduce ? `
                               <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+                                ${otherSector ? `
+                                  <button type="button" class="btn btn-outline btn-sm btn-move-term-sector"
+                                    data-termo="${escapeHtml(o.termo.id)}"
+                                    data-item="${escapeHtml(it.id)}"
+                                    data-target-sector="${sector}"
+                                    style="border-color:#F59E0B;color:var(--amber);">
+                                    🔄 Mover p/ ${thisLabel}
+                                  </button>
+                                ` : ''}
                                 <button type="button" class="btn ${it.itemStatus === 'PRODUZINDO' ? 'btn-warning' : 'btn-soft-amber'} btn-sm btn-term-status"
                                   data-termo="${escapeHtml(o.termo.id)}"
                                   data-item="${escapeHtml(it.id)}"
@@ -580,7 +593,7 @@ export function renderSectorProductionView({ db, user, sector, navigate, onMutat
                                   data-mids="${escapeHtml((it.marceneiroIds || []).join(','))}">
                                   🪚 Marceneiro(s)
                                 </button>
-                                ${it.produtoId ? `
+                                ${it.produtoId && !otherSector ? `
                                   <button type="button" class="btn btn-primary btn-sm btn-launch-term-item"
                                     data-prod="${escapeHtml(it.produtoId)}"
                                     data-pedido="${escapeHtml(o.numeroPedido)}"
@@ -590,15 +603,26 @@ export function renderSectorProductionView({ db, user, sector, navigate, onMutat
                                   </button>
                                 ` : ''}
                               </div>
-                            ` : (canProduce && it.produtoId ? `
-                              <div style="margin-top:8px;text-align:right;">
-                                <button type="button" class="btn btn-primary btn-sm btn-launch-term-item"
-                                  data-prod="${escapeHtml(it.produtoId)}"
-                                  data-pedido="${escapeHtml(o.numeroPedido)}"
-                                  data-qty="${it.qtdRestante || it.quantidade}"
-                                  data-mids="${escapeHtml((it.marceneiroIds || []).join(','))}">
-                                  Lançar
-                                </button>
+                            ` : (canProduce && (it.produtoId || otherSector) ? `
+                              <div style="margin-top:8px;display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;">
+                                ${otherSector ? `
+                                  <button type="button" class="btn btn-outline btn-sm btn-move-term-sector"
+                                    data-termo="${escapeHtml(o.termo.id)}"
+                                    data-item="${escapeHtml(it.id)}"
+                                    data-target-sector="${sector}"
+                                    style="border-color:#F59E0B;color:var(--amber);">
+                                    🔄 Mover p/ ${thisLabel}
+                                  </button>
+                                ` : ''}
+                                ${it.produtoId && !otherSector ? `
+                                  <button type="button" class="btn btn-primary btn-sm btn-launch-term-item"
+                                    data-prod="${escapeHtml(it.produtoId)}"
+                                    data-pedido="${escapeHtml(o.numeroPedido)}"
+                                    data-qty="${it.qtdRestante || it.quantidade}"
+                                    data-mids="${escapeHtml((it.marceneiroIds || []).join(','))}">
+                                    Lançar
+                                  </button>
+                                ` : ''}
                               </div>
                             ` : '')}
                           </div>
@@ -631,6 +655,22 @@ export function renderSectorProductionView({ db, user, sector, navigate, onMutat
       document.getElementById('btn-new-unreg-prod')?.addEventListener('click', () => {
         openNewUnregisteredProductModal({ db, sector, onMutate });
       });
+      document.querySelectorAll('.btn-move-term-sector').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const targetSector = btn.dataset.targetSector;
+          const res = await onMutate('UPDATE_TERM_ITEM_PROGRESS', {
+            termoId: btn.dataset.termo,
+            itemId: btn.dataset.item,
+            setor: targetSector
+          });
+          if (res.ok) {
+            showToast(`🔄 Item movido para ${targetSector === SECTORS.MARCENARIA ? 'Marcenaria' : 'Pré-Moldados'}!`);
+          } else {
+            showToast(res.error || 'Erro ao mover setor', 'error');
+          }
+        });
+      });
+
       document.querySelectorAll('.btn-term-status').forEach((btn) => {
         btn.addEventListener('click', async () => {
           const nextStatus = btn.dataset.status;

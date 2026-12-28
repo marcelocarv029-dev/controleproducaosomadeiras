@@ -1641,3 +1641,37 @@ test('Administrador pode excluir qualquer Termo de Produção (ABERTO ou CANCELA
   assert.equal(db.notificacoes.some((n) => n.refId === t1.termo.id || n.refId === t2.termo.id), false);
   assert.equal(db.historicoAlteracoes.filter((a) => a.acao === 'EXCLUIR_TERMO').length, 2);
 });
+
+test('UPDATE_TERM_ITEM_PROGRESS permite mover setor do item (ex: Pré-Moldados -> Marcenaria)', () => {
+  const db = createInitialDatabase();
+  const trm = applySyncOp(db, {
+    opId: 'op_trm_sec_1',
+    type: 'SAVE_PRODUCTION_TERM',
+    actorId: 'usr_admin',
+    payload: {
+      cliente: 'DANILO ROZA',
+      numeroPedido: '1168433',
+      prazo: '2027-01-04',
+      itens: [
+        { nomeProduto: 'CANCELA COM 1,60X1,10', setor: SECTORS.MARCENARIA, quantidade: 1, unidade: 'UN' },
+        { nomeProduto: 'CANCELA COM 1,60X2,0', setor: SECTORS.PRE_MOLDADOS, quantidade: 3, unidade: 'UN' }
+      ]
+    }
+  });
+  assert.equal(trm.ok, true);
+  const item3 = trm.termo.itens[1];
+  assert.equal(item3.setor, SECTORS.PRE_MOLDADOS);
+
+  const mv = applySyncOp(db, {
+    opId: 'op_trm_mv_1',
+    type: 'UPDATE_TERM_ITEM_PROGRESS',
+    actorId: 'usr_mar',
+    payload: {
+      termoId: trm.termo.id,
+      itemId: item3.id,
+      setor: SECTORS.MARCENARIA
+    }
+  });
+  assert.equal(mv.ok, true);
+  assert.equal(mv.item.setor, SECTORS.MARCENARIA);
+});

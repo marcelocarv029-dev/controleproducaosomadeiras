@@ -535,8 +535,10 @@ export function canUserExecuteSyncOp(user, opType) {
 
     case 'SAVE_PRODUCTION':
     case 'SAVE_UNREGISTERED_PRODUCTION':
-    case 'UPDATE_TERM_ITEM_PROGRESS':
       return p === ROLES.PRODUCAO;
+
+    case 'UPDATE_TERM_ITEM_PROGRESS':
+      return p === ROLES.PRODUCAO || p === ROLES.VENDEDOR || p === ROLES.PATRAO;
 
     case 'DELETE_PRODUCTION':
       return p === ROLES.PRODUCAO || p === ROLES.PATRAO || p === ROLES.CONFERENCIA;
@@ -2670,12 +2672,17 @@ export function applySyncOp(db, op) {
 
       const prev = {
         manualStatus: item.manualStatus || 'AGUARDANDO',
+        setor: item.setor || SECTORS.MARCENARIA,
         marceneiroIds: item.marceneiroIds || [],
         marceneirosNomes: item.marceneirosNomes || []
       };
 
       if (p.manualStatus && ['AGUARDANDO', 'PRODUZINDO', 'PRONTO'].includes(p.manualStatus)) {
         item.manualStatus = p.manualStatus;
+      }
+
+      if (p.setor === SECTORS.MARCENARIA || p.setor === SECTORS.PRE_MOLDADOS) {
+        item.setor = p.setor;
       }
 
       if (p.marceneiroIds !== undefined) {
@@ -2689,6 +2696,7 @@ export function applySyncOp(db, op) {
 
       addAuditLog(db, 'termo_item', item.id, 'ATUALIZAR_TERMO_ITEM', actorId, actorName, prev, {
         manualStatus: item.manualStatus || 'AGUARDANDO',
+        setor: item.setor,
         marceneirosNomes: item.marceneirosNomes || []
       });
 
