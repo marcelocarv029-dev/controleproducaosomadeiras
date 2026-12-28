@@ -482,15 +482,17 @@ export function renderSectorProductionView({ db, user, sector, navigate, onMutat
               <button type="button" class="btn btn-soft-amber btn-block" id="btn-new-unreg-prod">
                 📸 + PRODUTO NOVO (TIRAR FOTO)
               </button>
-            ` : ''}
-            <div class="grid-2">
-              <button type="button" class="btn btn-success" id="btn-fast-prod">⚡ PRODUÇÃO RÁPIDA</button>
-              <button type="button" class="btn btn-soft-blue" id="btn-voice-prod">🎙️ POR VOZ</button>
-            </div>
+              <button type="button" class="btn btn-success btn-block" id="btn-fast-prod">⚡ PRODUÇÃO RÁPIDA</button>
+            ` : `
+              <div class="grid-2">
+                <button type="button" class="btn btn-success" id="btn-fast-prod">⚡ PRODUÇÃO RÁPIDA</button>
+                <button type="button" class="btn btn-soft-blue" id="btn-voice-prod">🎙️ POR VOZ</button>
+              </div>
+            `}
           </div>
         ` : ''}
 
-        ${canBreak ? `
+        ${canBreak && !isMarcenaria ? `
           <div class="grid-2" style="margin-bottom:16px;">
             <button type="button" class="btn btn-soft-amber" id="btn-reg-break">⚠️ REGISTRAR QUEBRA</button>
             <button type="button" class="btn btn-outline" id="btn-break-hist">📋 HIST. QUEBRAS</button>
@@ -645,7 +647,7 @@ export function renderSectorProductionView({ db, user, sector, navigate, onMutat
           </div>
         ` : `
           <div class="grid-cards">
-            ${todayItems.map((rec) => renderSectorItemCard(rec, getRecordProduct(rec, prodMap), userMap, canBreak)).join('')}
+            ${todayItems.map((rec) => renderSectorItemCard(rec, getRecordProduct(rec, prodMap), userMap, canBreak && !isMarcenaria)).join('')}
           </div>
         `}
       </div>
@@ -831,7 +833,7 @@ export function renderTodayProductionHubView({ db, user, navigate, onMutate }) {
           <div class="empty-state">Nenhuma produção registrada hoje.</div>
         ` : `
           <div class="grid-cards">
-            ${todayItems.map((rec) => renderSectorItemCard(rec, getRecordProduct(rec, prodMap), userMap, canBreak)).join('')}
+            ${todayItems.map((rec) => renderSectorItemCard(rec, getRecordProduct(rec, prodMap), userMap, canBreak && !isMarcenaria)).join('')}
           </div>
         `}
       </div>

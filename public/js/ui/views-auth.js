@@ -1,5 +1,5 @@
 import { escapeHtml, getLocalDateStr, formatDateBR } from '../utils.js';
-import { ROLES, ROLE_LABELS, canAccessModule } from '../logic.js';
+import { ROLES, ROLE_LABELS, SECTORS, canAccessModule } from '../logic.js';
 
 export function renderLoginView({ onLogin, errorMsg = '' }) {
   return {
@@ -79,6 +79,7 @@ export function renderHomeView({ user, navigate, onStartVoiceSearch }) {
     tiles.push({ route: 'usuarios', icon: '👥', label: 'USUÁRIOS', cls: 'accent-blue' });
     tiles.push({ route: 'configuracoes', icon: '⚙️', label: 'CONFIGURAÇÕES', cls: '' });
   } else if (user.perfil === ROLES.PRODUCAO) {
+    const isMarcenariaOnly = user.setor === SECTORS.MARCENARIA;
     if (canAccessModule(user, 'premoldados')) {
       tiles.push({ route: 'premoldados', icon: '🧱', label: 'PRÉ-MOLDADOS', cls: 'accent-blue' });
     }
@@ -88,8 +89,12 @@ export function renderHomeView({ user, navigate, onStartVoiceSearch }) {
     tiles.push({ route: 'producao-rapida', icon: '⚡', label: 'PRODUÇÃO RÁPIDA', cls: 'accent-green' });
     tiles.push({ route: 'termos', icon: '📝', label: 'TERMOS DE PROD.', cls: 'accent-orange' });
     tiles.push({ route: 'pedidos', icon: '🧾', label: 'PEDIDOS', cls: '' });
-    tiles.push({ action: 'voice-search', icon: '🎙️', label: 'PESQUISAR POR VOZ', cls: '' });
-    tiles.push({ route: 'quebras', icon: '⚠️', label: 'QUEBRAS', cls: '' });
+    if (!isMarcenariaOnly) {
+      tiles.push({ action: 'voice-search', icon: '🎙️', label: 'PESQUISAR POR VOZ', cls: '' });
+      tiles.push({ route: 'quebras', icon: '⚠️', label: 'QUEBRAS', cls: '' });
+    } else {
+      tiles.push({ route: 'pesquisar', icon: '🔎', label: 'PESQUISAR', cls: '' });
+    }
     tiles.push({ route: 'historico', icon: '📋', label: 'HISTÓRICO', cls: '' });
   } else if (user.perfil === ROLES.CONFERENCIA) {
     tiles.push({ route: 'conferencia', icon: '📋', label: 'CONFERÊNCIA', cls: 'accent-blue' });
