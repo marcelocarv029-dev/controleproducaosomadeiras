@@ -279,6 +279,10 @@ export function canDeleteTerm(user) {
   return Boolean(user && user.perfil === ROLES.ADMIN);
 }
 
+export function canDeleteOrder(user) {
+  return Boolean(user && user.perfil === ROLES.ADMIN);
+}
+
 export function canUndoStockExit(user) {
   return Boolean(user && (user.perfil === ROLES.ADMIN || user.perfil === ROLES.PATRAO || user.perfil === ROLES.CONFERENCIA));
 }
@@ -531,6 +535,7 @@ export function canUserExecuteSyncOp(user, opType) {
     case 'PURGE_DEMO_DATA':
     case 'ARCHIVE_OLD_RECORDS':
     case 'DELETE_PRODUCTION_TERM':
+    case 'DELETE_ORDER':
       return false;
 
     case 'SAVE_PRODUCTION':
@@ -2457,6 +2462,54 @@ export function applySyncOp(db, op) {
       const prev = db.pedidosStatus[num] || null;
       delete db.pedidosStatus[num];
       addAuditLog(db, 'pedido', num, 'REABRIR_PEDIDO', actorId, actorName, prev, null, p.motivo || 'Pedido reaberto');
+      break;
+    }
+
+    case 'DELETE_ORDER': {
+      if (actorUser && actorUser.perfil !== ROLES.ADMIN) {
+        return { ok: false, error: 'Apenas o Administrador pode excluir pedidos definitivamente.' };
+      }
+      const num = String(p.numeroPedido || '').trim();
+      if (!num) return { ok: false, error: 'Informe o número do pedido.' };
+
+      const termosRemovidos = (db.termosProducao || []).filter(
+        (t) => String(t?.numeroPedido || '').trim() === num
+      );
+      const termoIds = new Set(termosRemovidos.map((t) => t.id));
+
+      const prodsRemovidas = (db.producoes || []).filter(
+        (r) => r?.tipoDestino === 'PEDIDO' && String(r.numeroPedido || '').trim() === num
+      );
+      const prodIds = new Set(prodsRemovidas.map((r) => r.id));
+
+      const hasStatus = Boolean(db.pedidosStatus && db.pedidosStatus[num]);
+      if (termosRemovidos.length === 0 && prodsRemovidas.length === 0 && !hasStatus) {
+        return { ok: false, error: 'Pedido não encontrado.' };
+      }
+
+      db.termosProducao = (db.termosProducao || []).filter((t) => !termoIds.has(t.id));
+      db.producoes = (db.producoes || []).filter((r) => !prodIds.has(r.id));
+      db.quebras = (db.quebras || []).filter((q) => !prodIds.has(q.producaoId));
+      db.entradas = (db.entradas || []).filter((e) => !prodIds.has(e.producaoId));
+      db.conferencias = (db.conferencias || []).filter((c) => !prodIds.has(c.producaoId));
+      db.divergencias = (db.divergencias || []).filter((d) => !prodIds.has(d.producaoId));
+
+      if (db.pedidosStatus && db.pedidosStatus[num]) {
+        delete db.pedidosStatus[num];
+      }
+
+      db.notificacoes = (db.notificacoes || []).filter(
+        (n) => n.refId !== num && !termoIds.has(n.refId) && !prodIds.has(n.refId)
+      );
+
+      addAuditLog(db, 'pedido', num, 'EXCLUIR_PEDIDO', actorId, actorName, {
+        numeroPedido: num,
+        termosRemovidos: termosRemovidos.length,
+        producoesRemovidas: prodsRemovidas.length
+      }, null, p.motivo || 'Pedido excluído definitivamente pelo Administrador');
+
+      result.deletedOrder = num;
+      result.deletedProducaoIds = Array.from(prodIds);
       break;
     }
 

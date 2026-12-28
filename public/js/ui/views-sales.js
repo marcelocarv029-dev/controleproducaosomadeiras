@@ -19,6 +19,7 @@ import {
   canAccessModule,
   canManageTerms,
   canDeleteTerm,
+  canDeleteOrder,
   canUndoStockExit,
   getMarceneirosList,
   getMoveisFavoriteProducts,
@@ -261,6 +262,7 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
   const canAccessSalesPanel = canAccessModule(user, 'vendedor');
   const canManage = canManageTerms(user);
   const canDeleteAnyTerm = canDeleteTerm(user);
+  const canDeleteAnyOrder = canDeleteOrder(user);
   const canUndoExit = canUndoStockExit(user);
   if (!canAccessSalesPanel) {
     activeTab = 'termos';
@@ -779,6 +781,11 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                       🖨️ Ver / Imprimir Termo
                     </button>
                   ` : ''}
+                  ${canDeleteAnyOrder ? `
+                    <button type="button" class="btn btn-danger btn-sm btn-del-sales-ord" data-num="${escapeHtml(o.numeroPedido)}" data-cli="${escapeHtml(o.cliente || '')}">
+                      🗑️ Excluir
+                    </button>
+                  ` : ''}
                 </div>
               </div>
             `;
@@ -797,6 +804,26 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
             btn.addEventListener('click', () => {
               const ord = allOrders.find((o) => o.numeroPedido === btn.dataset.num);
               if (ord?.termo) openPrintTermView(ord.termo);
+            });
+          });
+
+          listEl.querySelectorAll('.btn-del-sales-ord').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const num = btn.dataset.num;
+              const cli = btn.dataset.cli;
+              confirmDangerousAction({
+                title: `Excluir Pedido #${num}`,
+                message: `Deseja excluir definitivamente o Pedido #${num}${cli ? ` (${cli})` : ''}? Isso removerá termos de produção e lançamentos vinculados a este pedido.`,
+                confirmLabel: 'Excluir Pedido',
+                onConfirm: async () => {
+                  const res = await onMutate('DELETE_ORDER', {
+                    numeroPedido: num,
+                    motivo: 'Pedido excluído pelo Administrador'
+                  });
+                  if (res.ok) showToast(`🗑️ Pedido #${num} excluído definitivamente!`);
+                  else showToast(res.error || 'Erro ao excluir pedido', 'error');
+                }
+              });
             });
           });
         }

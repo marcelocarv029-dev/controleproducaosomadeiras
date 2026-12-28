@@ -7,7 +7,8 @@ import {
   computeStockBalances,
   computeProductionSummary,
   getAllowedSectorsForUser,
-  getRecordProduct
+  getRecordProduct,
+  canDeleteOrder
 } from '../logic.js';
 import {
   renderStatusPill,
@@ -26,6 +27,7 @@ export function renderOrdersView({ db, user, onMutate }) {
   const userMap = new Map((db.usuarios || []).map((u) => [u.id, u]));
   const allowedSectors = user.perfil === ROLES.PRODUCAO ? getAllowedSectorsForUser(user) : null;
   const canDeliver = [ROLES.ADMIN, ROLES.PATRAO, ROLES.CONFERENCIA].includes(user.perfil);
+  const canDelete = canDeleteOrder(user);
 
   return {
     html: `
@@ -211,17 +213,22 @@ export function renderOrdersView({ db, user, onMutate }) {
                 </div>
               ` : ''}
 
-              ${canDeliver ? `
-                <div style="margin-top:8px;display:flex;gap:8px;">
-                  ${o.orderStatus !== 'ENTREGUE' ? `
-                    <button type="button" class="btn btn-success btn-sm btn-block btn-deliver-order" data-num="${escapeHtml(o.numeroPedido)}">
+              ${(canDeliver || canDelete) ? `
+                <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
+                  ${canDeliver ? (o.orderStatus !== 'ENTREGUE' ? `
+                    <button type="button" class="btn btn-success btn-sm btn-deliver-order" data-num="${escapeHtml(o.numeroPedido)}" style="flex:1;">
                       🚚 Marcar como Entregue / Carregado
                     </button>
                   ` : `
-                    <button type="button" class="btn btn-outline btn-sm btn-block btn-reopen-order" data-num="${escapeHtml(o.numeroPedido)}">
+                    <button type="button" class="btn btn-outline btn-sm btn-reopen-order" data-num="${escapeHtml(o.numeroPedido)}" style="flex:1;">
                       ↩️ Reabrir Pedido
                     </button>
-                  `}
+                  `) : ''}
+                  ${canDelete ? `
+                    <button type="button" class="btn btn-danger btn-sm btn-del-order" data-num="${escapeHtml(o.numeroPedido)}" data-cli="${escapeHtml(o.cliente || '')}">
+                      🗑️ Excluir
+                    </button>
+                  ` : ''}
                 </div>
               ` : ''}
             </div>
@@ -273,6 +280,26 @@ export function renderOrdersView({ db, user, onMutate }) {
                 const res = await onMutate('REOPEN_ORDER', { numeroPedido: num });
                 if (res.ok) showToast(`↩️ Pedido #${num} reaberto.`);
                 else showToast(res.error || 'Erro ao reabrir', 'error');
+              }
+            });
+          });
+        });
+
+        listEl.querySelectorAll('.btn-del-order').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const num = btn.dataset.num;
+            const cli = btn.dataset.cli;
+            confirmDangerousAction({
+              title: `Excluir Pedido #${num}`,
+              message: `Deseja excluir definitivamente o Pedido #${num}${cli ? ` (${cli})` : ''}? Isso removerá termos de produção, lançamentos e pendências vinculados a este pedido.`,
+              confirmLabel: 'Excluir Pedido',
+              onConfirm: async () => {
+                const res = await onMutate('DELETE_ORDER', {
+                  numeroPedido: num,
+                  motivo: 'Pedido excluído pelo Administrador'
+                });
+                if (res.ok) showToast(`🗑️ Pedido #${num} excluído definitivamente!`);
+                else showToast(res.error || 'Erro ao excluir pedido', 'error');
               }
             });
           });

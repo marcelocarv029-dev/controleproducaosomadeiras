@@ -355,6 +355,9 @@ export async function syncOpsWithSupabase(ops, fetchImpl = globalThis.fetch, env
       if (r.ok && !r.duplicate) {
         changed = true;
         if (op?.type === 'DELETE_PRODUCTION' && r.deletedId) deletedInfo.producaoIds.push(r.deletedId);
+        if (op?.type === 'DELETE_ORDER' && Array.isArray(r.deletedProducaoIds)) {
+          deletedInfo.producaoIds.push(...r.deletedProducaoIds);
+        }
         if (op?.type === 'DELETE_STOCK_EXIT' && r.deletedId) deletedInfo.saidaIds.push(r.deletedId);
       }
     }

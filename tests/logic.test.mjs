@@ -37,6 +37,7 @@ import {
   canAccessModule,
   canManageTerms,
   canDeleteTerm,
+  canDeleteOrder,
   canUndoStockExit,
   canEditEntry,
   canRegisterProduction,
@@ -1682,4 +1683,69 @@ test('UPDATE_TERM_ITEM_PROGRESS permite mover setor do item (ex: Pré-Moldados -
   assert.equal(danilo.cliente, 'DANILO ROZA');
   assert.equal(danilo.orderStatus, 'AGUARDANDO');
   assert.equal(danilo.itensProgresso.length, 2);
+});
+
+test('Administrador pode excluir qualquer Pedido definitivamente (DELETE_ORDER)', () => {
+  const db = createTestDatabase();
+  const admin = db.usuarios.find((u) => u.perfil === ROLES.ADMIN);
+  const patrao = db.usuarios.find((u) => u.perfil === ROLES.PATRAO);
+  const vendedor = { id: 'usr_v_ord', nome: 'Vendedor', perfil: ROLES.VENDEDOR, ativo: true };
+
+  assert.equal(canDeleteOrder(admin), true);
+  assert.equal(canDeleteOrder(patrao), false);
+  assert.equal(canDeleteOrder(vendedor), false);
+  assert.equal(canUserExecuteSyncOp(admin, 'DELETE_ORDER'), true);
+  assert.equal(canUserExecuteSyncOp(patrao, 'DELETE_ORDER'), false);
+  assert.equal(canUserExecuteSyncOp(vendedor, 'DELETE_ORDER'), false);
+
+  applySyncOp(db, {
+    opId: 'op_do_trm',
+    type: 'SAVE_PRODUCTION_TERM',
+    actorId: admin.id,
+    payload: {
+      cliente: 'TESTE EXCLUSAO',
+      numeroPedido: '99999',
+      prazo: '2027-01-10',
+      itens: [{ produtoId: 'prd_porta080', nomeProduto: 'Porta', setor: SECTORS.MARCENARIA, quantidade: 2, unidade: 'UN' }]
+    }
+  });
+  const p = applySyncOp(db, {
+    opId: 'op_do_prd',
+    type: 'SAVE_PRODUCTION',
+    actorId: 'usr_mar',
+    payload: { produtoId: 'prd_porta080', quantidade: 2, tipoDestino: 'PEDIDO', numeroPedido: '99999' }
+  });
+  applySyncOp(db, {
+    opId: 'op_do_deliv',
+    type: 'MARK_ORDER_DELIVERED',
+    actorId: admin.id,
+    payload: { numeroPedido: '99999' }
+  });
+
+  // Não-admin não pode excluir
+  const denied = applySyncOp(db, {
+    opId: 'op_do_deny',
+    type: 'DELETE_ORDER',
+    actorId: patrao.id,
+    actorName: patrao.nome,
+    payload: { numeroPedido: '99999' }
+  });
+  assert.equal(denied.ok, false);
+
+  // Admin exclui pedido completo (termo + produção + status + notificações)
+  const del = applySyncOp(db, {
+    opId: 'op_do_ok',
+    type: 'DELETE_ORDER',
+    actorId: admin.id,
+    actorName: admin.nome,
+    payload: { numeroPedido: '99999' }
+  });
+  assert.equal(del.ok, true);
+  assert.equal(del.deletedOrder, '99999');
+  assert.deepEqual(del.deletedProducaoIds, [p.record.id]);
+  assert.equal(db.termosProducao.some((t) => t.numeroPedido === '99999'), false);
+  assert.equal(db.producoes.some((r) => r.numeroPedido === '99999'), false);
+  assert.equal(db.pedidosStatus['99999'], undefined);
+  assert.equal(computeOrdersSummary(db).some((o) => o.numeroPedido === '99999'), false);
+  assert.ok(db.historicoAlteracoes.some((a) => a.acao === 'EXCLUIR_PEDIDO' && a.entidadeId === '99999'));
 });
