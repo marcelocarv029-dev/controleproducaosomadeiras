@@ -37,6 +37,104 @@ import {
   productPhotoSrc
 } from './components.js';
 
+function prepareOcrImageSlices(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const natW = img.naturalWidth || img.width;
+        const natH = img.naturalHeight || img.height;
+
+        // Mantém boa legibilidade mesmo em prints compridos (20+ itens)
+        let scale = 1;
+        if (natW < 1200) {
+          scale = Math.min(2, 1400 / Math.max(1, natW));
+        } else if (natW > 2200) {
+          scale = 2200 / natW;
+        }
+        const targetW = Math.round(natW * scale);
+        const targetH = Math.round(natH * scale);
+
+        const maxSliceH = 1100;
+        const overlap = 150;
+        const slices = [];
+
+        const drawGrayscaleSlice = (srcY, sliceH) => {
+          const canvas = document.createElement('canvas');
+          canvas.width = targetW;
+          canvas.height = sliceH;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, targetW, sliceH);
+          ctx.drawImage(
+            img,
+            0, Math.round(srcY / scale), natW, Math.round(sliceH / scale),
+            0, 0, targetW, sliceH
+          );
+          try {
+            const imgData = ctx.getImageData(0, 0, targetW, sliceH);
+            const d = imgData.data;
+            for (let i = 0; i < d.length; i += 4) {
+              // Escala de cinza com leve aumento de contraste para OCR mais preciso
+              const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+              const boosted = Math.max(0, Math.min(255, (gray - 128) * 1.25 + 128));
+              d[i] = boosted;
+              d[i + 1] = boosted;
+              d[i + 2] = boosted;
+            }
+            ctx.putImageData(imgData, 0, 0);
+          } catch {
+            // Se o navegador restringir getImageData, usa imagem normal mesmo
+          }
+          return canvas.toDataURL('image/png');
+        };
+
+        if (targetH <= maxSliceH + 250) {
+          slices.push(drawGrayscaleSlice(0, targetH));
+        } else {
+          let y = 0;
+          while (y < targetH) {
+            const h = Math.min(maxSliceH, targetH - y);
+            slices.push(drawGrayscaleSlice(y, h));
+            if (y + h >= targetH) break;
+            y += maxSliceH - overlap;
+          }
+        }
+
+        resolve(slices);
+      };
+      img.onerror = () => reject(new Error('Imagem inválida'));
+      img.src = reader.result;
+    };
+    reader.onerror = () => reject(new Error('Erro ao ler imagem'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function mergeOverlappingOcrLines(sliceTexts) {
+  const merged = [];
+  const recentWindow = [];
+
+  for (const text of sliceTexts) {
+    const lines = String(text || '').split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const clean = lines[i].trim();
+      if (!clean) continue;
+      const key = normalizeText(clean);
+      // Apenas nas primeiras linhas de fatias seguintes remove duplicatas causadas pela sobreposição
+      if (i < 8 && merged.length > 0 && key.length >= 4 && recentWindow.includes(key)) {
+        continue;
+      }
+      merged.push(clean);
+      recentWindow.push(key);
+      if (recentWindow.length > 12) recentWindow.shift();
+    }
+  }
+
+  return merged.join('\n');
+}
+
 function copyTextToClipboard(text) {
   if (navigator.clipboard && navigator.clipboard.writeText) {
     return navigator.clipboard.writeText(text).then(() => true).catch(() => false);
@@ -1793,7 +1891,7 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                     </div>
                   ` : ''}
                   <p class="text-muted" style="margin:0 0 8px;font-size:0.84rem;font-weight:600;">
-                    Itens encontrados (<strong>nome</strong> e <strong>quantidade</strong>). Edite ou delete antes de adicionar:
+                    <strong id="ocr-count-lbl">0 itens encontrados</strong> (apenas <strong>nome</strong> e <strong>quantidade</strong>). Edite ou delete antes de adicionar:
                   </p>
                   <div id="ocr-items-list" class="stack" style="gap:8px;margin-bottom:10px;max-height:42vh;overflow-y:auto;"></div>
                   <button type="button" class="btn btn-outline btn-sm btn-block" id="ocr-add-row" style="margin-bottom:10px;">+ Adicionar linha</button>
@@ -1819,6 +1917,10 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                 const pasteArea = document.getElementById('ocr-paste-area');
 
                 const renderParsedRows = () => {
+                  const countEl = document.getElementById('ocr-count-lbl');
+                  if (countEl) {
+                    countEl.textContent = `${parsedRows.length} ${parsedRows.length === 1 ? 'item encontrado' : 'itens encontrados'}`;
+                  }
                   if (!listEl) return;
                   if (parsedRows.length === 0) {
                     listEl.innerHTML = `<div class="empty-state" style="padding:12px;">Nenhum item com quantidade detectado. Cole o texto ou adicione manualmente abaixo.</div>`;
@@ -1851,29 +1953,51 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                 };
 
                 if (imageFile) {
+                  let worker = null;
                   try {
-                    const dataUrl = await compressImageFile(imageFile, 1400);
-                    if (statusEl) statusEl.textContent = 'Analisando imagem do pedido...';
-                    if (barEl) barEl.style.width = '25%';
+                    if (statusEl) statusEl.textContent = 'Preparando imagem em alta nitidez...';
+                    if (barEl) barEl.style.width = '12%';
+                    const slices = await prepareOcrImageSlices(imageFile);
+
+                    if (statusEl) statusEl.textContent = 'Carregando leitor OCR...';
+                    if (barEl) barEl.style.width = '20%';
 
                     const TesseractMod = await import('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js');
                     const createWorker = TesseractMod.createWorker || TesseractMod.default?.createWorker;
-                    const worker = await createWorker('por', 1, {
+                    let activeSliceIdx = 0;
+                    worker = await createWorker('por', 1, {
                       logger: (m) => {
                         if (m?.progress != null && barEl) {
-                          barEl.style.width = `${Math.max(20, Math.round(m.progress * 100))}%`;
-                        }
-                        if (m?.status && statusEl) {
-                          statusEl.textContent = m.status === 'recognizing text' ? 'Lendo texto dos itens...' : 'Preparando leitor...';
+                          const base = 20 + (activeSliceIdx / slices.length) * 78;
+                          const sliceShare = (m.progress / slices.length) * 78;
+                          barEl.style.width = `${Math.min(98, Math.round(base + sliceShare))}%`;
                         }
                       }
                     });
-                    const ocrRes = await worker.recognize(dataUrl);
-                    await worker.terminate();
-                    rawText = ocrRes?.data?.text || '';
+                    if (worker.setParameters) {
+                      await worker.setParameters({ tessedit_pageseg_mode: '6' });
+                    }
+
+                    const sliceTexts = [];
+                    for (let i = 0; i < slices.length; i++) {
+                      activeSliceIdx = i;
+                      if (statusEl) {
+                        statusEl.textContent = slices.length > 1
+                          ? `Lendo parte ${i + 1} de ${slices.length}...`
+                          : 'Lendo texto dos itens...';
+                      }
+                      const ocrRes = await worker.recognize(slices[i]);
+                      sliceTexts.push(ocrRes?.data?.text || '');
+                    }
+
+                    rawText = slices.length > 1 ? mergeOverlappingOcrLines(sliceTexts) : (sliceTexts[0] || '');
                   } catch {
                     rawText = '';
                     showToast('Não foi possível ler o print automaticamente. Cole o texto ou adicione manualmente.', 'warning', 4000);
+                  } finally {
+                    if (worker) {
+                      try { await worker.terminate(); } catch {}
+                    }
                   }
                   if (rawEl) rawEl.value = rawText;
                   if (loadEl) loadEl.style.display = 'none';

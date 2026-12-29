@@ -952,25 +952,109 @@ export function computeSalesOrders(db, refDate = new Date()) {
 }
 
 /**
+ * Remove códigos de produto (numéricos/prefixados) e unidades (UN, PC, PÇ, UND, UNID, etc.)
+ * deixando apenas o nome limpo do produto.
+ */
+function cleanProductNameFromOcr(rawName) {
+  let nome = String(rawName || '').replace(/\s+/g, ' ').trim();
+  if (!nome) return '';
+
+  // Remove prefixos explícitos de código/item/sku/ref
+  nome = nome.replace(/^(?:c[óo]d(?:igo)?|ref(?:er[êe]ncia)?|sku|item|seq)\.?\s*[:.\-#]?\s*[A-Za-z0-9\-_.]+\s*[-–:]?\s*/i, '');
+
+  // Remove códigos numéricos ou alfanuméricos no início (ex.: "00123 ", "01 12345 ", "PM001 ", "MC-012 - ")
+  // Sem comer dimensões como "80X2,10" ou "15X15"
+  for (let i = 0; i < 3; i++) {
+    const prev = nome;
+    // Código prefixado tipo PM001, MC-012, PD1234
+    nome = nome.replace(/^[A-Za-z]{1,4}[-_.]?\d{2,}\s*[-–:.]?\s+/, '');
+    // Código puramente numérico seguido de espaço ou separador (ex.: "00123 PORTA", "14520 - PORTA", "01. PORTA")
+    nome = nome.replace(/^\d{1,14}(?:\s*[-–.)/:]\s*|\s+)(?=[A-Za-zÀ-ÿ0-9])/, '');
+    if (nome === prev) break;
+  }
+
+  // Remove códigos de barras / códigos entre parênteses no final
+  nome = nome.replace(/\s*\(\s*(?:c[óo]d\.?\s*)?[A-Za-z0-9\-_.]{2,}\s*\)\s*$/i, (match) => {
+    return /\d/.test(match) && !/[xX]/.test(match) ? '' : match;
+  });
+
+  // Remove códigos numéricos longos (EAN/SKU >= 4 dígitos) soltos no final antes da unidade/qtd
+  nome = nome.replace(/\s+\d{5,}\s*$/, '');
+
+  // Remove unidades explícitas isoladas (UN, PC, PÇ, UND, UNID, PCS, PÇS, PEÇA, PEÇAS, UNIT)
+  // Não remove "M" isolado para não estragar nomes como "MODELO H" ou medidas
+  const safeUnitTokenRe = /\b(?:unid\.?|und\.?|un\.?|unit\.?|p[çc]s?\.?|pcs?\.?|pe[çc]as?)\b/gi;
+  nome = nome.replace(safeUnitTokenRe, ' ');
+
+  // Remove pontuação/separadores sobrando no início ou fim
+  nome = nome
+    .replace(/\s*[-–:|/]+\s*$/g, '')
+    .replace(/^\s*[-–:|/.,;()]+\s*/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  return nome;
+}
+
+/**
+ * Remove colunas de preço/subtotal do final da linha preservando a quantidade.
+ */
+function stripTrailingPriceColumns(rawLine) {
+  let line = String(rawLine || '')
+    .replace(/R\$\s*\d{1,3}(?:\.\d{3})*(?:,\d{2})?/gi, '')
+    .trim();
+
+  // Caso típico de tabela ERP: "... 3,00 150,00 450,00" (qtd + unitário + subtotal)
+  // Mantém apenas o primeiro número (quantidade) e remove os preços finais
+  const moneyToken = '\\d{1,3}(?:\\.\\d{3})*,\\d{2}';
+  const threeMoneyRe = new RegExp(`(${moneyToken})\\s+${moneyToken}\\s+${moneyToken}\\s*$`);
+  if (threeMoneyRe.test(line)) {
+    line = line.replace(threeMoneyRe, '$1').trim();
+  } else {
+    // Caso "... 50 4,50 225,00" ou "... UN 2 150,00 300,00" (qtd antes + 2 preços)
+    const twoMoneyAfterOtherRe = new RegExp(`\\s+${moneyToken}\\s+${moneyToken}\\s*$`);
+    if (twoMoneyAfterOtherRe.test(line)) {
+      const candidate = line.replace(twoMoneyAfterOtherRe, '').trim();
+      if (/\d/.test(candidate)) {
+        line = candidate;
+      }
+    } else {
+      // Caso "50 CANELETA 15X15X25 4,50" (1 preço no final, mas há qtd no início ou unidade antes)
+      const oneMoneyRe = new RegExp(`\\s+${moneyToken}\\s*$`);
+      if (oneMoneyRe.test(line)) {
+        const before = line.replace(oneMoneyRe, '').trim();
+        const hasUnitAtEndOfBefore = /\b(?:unid\.?|und\.?|un\.?|p[çc]s?|pe[çc]as?|pcs?\.?)\s*$/i.test(before);
+        const startsWithQty = /^\d+(?:[.,]\d+)?\s*(?:x|un|und|unid|p[çc]s?|pcs?\.?|[-–:])?\s+[A-Za-zÀ-ÿ]/i.test(before);
+        const hasInlineQtyBeforePrice = /\s+\d+(?:[.,]\d+)?\s*(?:unid\.?|und\.?|un\.?|p[çc]s?|pe[çc]as?|pcs?\.?)?\s*$/i.test(before);
+        const isOnlyNumberAfterUnit = /\b(?:unid\.?|und\.?|un\.?|p[çc]s?|pe[çc]as?|pcs?\.?)\s*[-–:]?\s*$/i.test(before);
+        if (!isOnlyNumberAfterUnit && (startsWithQty || hasUnitAtEndOfBefore || hasInlineQtyBeforePrice)) {
+          line = before;
+        }
+      }
+    }
+  }
+
+  return line.trim();
+}
+
+/**
  * Extrai pares simples { nomeProduto, quantidade } de texto OCR de print de pedido ou texto colado.
- * Ignora ruídos de interface (ex.: Rensoftware Balcão, atalhos Ctrl+, cabeçalhos, totais e valores R$).
+ * Remove códigos de produto, unidades (UN/PC/etc.), preços e ruídos de interface (Rensoftware Balcão, Ctrl+, etc.).
  */
 export function parseOrderScreenshotText(rawText) {
   const lines = String(rawText || '')
     .split(/\r?\n/)
-    .map((l) => l.replace(/[|•·▪►]+/g, ' ').replace(/\s+/g, ' ').trim())
+    .map((l) => l.replace(/[\t|•·▪►]+/g, ' ').replace(/\s+/g, ' ').trim())
     .filter((l) => l.length >= 3);
 
   const noiseStartRe = /^(pedido|cliente|data|hora|emissao|prazo|telefone|fone|cpf|cnpj|endereco|bairro|cidade|subtotal|total|desconto|frete|pagamento|obs|observa|assinatura|vendedor|pagina|orcamento|valor|preco|unit|item|descricao|qtd|quant|busca de produto|pesquisar|excluir item|alterar item|incluir|gravar|salvar|cancelar|fechar|imprimir|confirmar|finalizar|rensoftware|balcao|consulta|caixa|troco|condicao|forma de pag|status|situacao)\b/i;
   const noiseAnywhereRe = /(rensoftware|balcao|ctrl\s*\+|ctr\s*\+|alt\s*\+|busca de produto|pesquisar a par|excluir item|alterar item|emissao vendedor|==|\d{2}\/\d{2}\/\d{4})/i;
+  const unitWordPattern = '(?:unid\\.?|und\\.?|un\\.?|unit\\.?|p[çc]s?\\.?|pcs?\\.?|pe[çc]as?|m2|m²|kg|ton|jogos?|jg|d[úu]zias?|dz|cx|rl|br|lt|pct)';
+
   const items = [];
 
   for (const rawLine of lines) {
-    // Remove preços isolados tipo R$ 120,00 ou 120,00 no final após espaço
-    const line = rawLine
-      .replace(/R\$\s*\d{1,3}(?:\.\d{3})*(?:,\d{2})?/gi, '')
-      .replace(/\s+\d{1,3}(?:\.\d{3})*,\d{2}\s*$/g, '')
-      .trim();
+    const line = stripTrailingPriceColumns(rawLine);
     if (!line || line.length < 3) continue;
 
     const norm = normalizeText(line);
@@ -978,28 +1062,69 @@ export function parseOrderScreenshotText(rawText) {
     if (!/[a-zA-ZÀ-ÿ]{3,}/.test(line)) continue;
 
     let qty = null;
-    let nome = '';
+    let rawName = '';
 
-    // Caso 1: "2x PORTA ..." ou "2 UN PORTA ..." ou "50 CANELETA ..."
-    let m = line.match(/^(\d+(?:[.,]\d+)?)\s*(?:x|un|und|unid|p[çc]s?|m2|m²|m|kg|jogos?|dz)?\s*[-–:]?\s+(.+)$/i);
+    // Caso 1: "... UN 2" / "... PC 3,00" (unidade seguida da quantidade no final — comum em tabelas ERP)
+    let m = line.match(new RegExp(`^(.+?)\\s+${unitWordPattern}\\s*[-–:]?\\s*(\\d+(?:[.,]\\d+)?)$`, 'i'));
     if (m) {
-      const candidateQty = Number(m[1].replace(',', '.'));
-      const candidateName = m[2].trim();
-      if (Number.isFinite(candidateQty) && candidateQty > 0 && candidateQty < 100000 && candidateName.length >= 3 && /[a-zA-ZÀ-ÿ]{2,}/.test(candidateName)) {
+      const candidateName = m[1].trim();
+      const candidateQty = Number(m[2].replace(',', '.'));
+      if (Number.isFinite(candidateQty) && candidateQty > 0 && candidateQty < 100000 && /[a-zA-ZÀ-ÿ]{2,}/.test(candidateName)) {
         qty = candidateQty;
-        nome = candidateName;
+        rawName = candidateName;
       }
     }
 
-    // Caso 2: "PORTA MODELO H 80X2,10 - 2" ou "ADUELA 14CM - 3 UN"
+    // Caso 2: "... 2 UN" / "... 3 PC" / "... - 3 PÇ" (quantidade seguida da unidade no final)
     if (qty === null) {
-      m = line.match(/^(.+?)\s+(?:[-–:]\s*)?(\d+(?:[.,]\d+)?)\s*(?:un|und|unid|p[çc]s?|m2|m²|m|kg|jogos?|dz|x)?$/i);
+      m = line.match(new RegExp(`^(.+?)\\s+(?:[-–:]\\s*)?(\\d+(?:[.,]\\d+)?)\\s*${unitWordPattern}$`, 'i'));
       if (m) {
-        const candidateName = m[1].replace(/[-–:,\s]+$/, '').trim();
+        const candidateName = m[1].trim();
         const candidateQty = Number(m[2].replace(',', '.'));
-        if (Number.isFinite(candidateQty) && candidateQty > 0 && candidateQty < 100000 && candidateName.length >= 3 && /[a-zA-ZÀ-ÿ]{2,}/.test(candidateName)) {
+        if (Number.isFinite(candidateQty) && candidateQty > 0 && candidateQty < 100000 && /[a-zA-ZÀ-ÿ]{2,}/.test(candidateName)) {
           qty = candidateQty;
-          nome = candidateName;
+          rawName = candidateName;
+        }
+      }
+    }
+
+    // Caso 3: "2x PORTA ..." / "2 UN PORTA ..." / "3 PC - ADUELA ..." (qtd explícita com unidade/x no início)
+    if (qty === null) {
+      m = line.match(new RegExp(`^(\\d+(?:[.,]\\d+)?)\\s*(?:x|${unitWordPattern})\\s*[-–:]?\\s+(.+)$`, 'i'));
+      if (m) {
+        const candidateQty = Number(m[1].replace(',', '.'));
+        const candidateName = m[2].trim();
+        if (Number.isFinite(candidateQty) && candidateQty > 0 && candidateQty < 100000 && /[a-zA-ZÀ-ÿ]{2,}/.test(candidateName)) {
+          qty = candidateQty;
+          rawName = candidateName;
+        }
+      }
+    }
+
+    // Caso 4: "00123 PORTA MODELO H 80X2,10 2" / "PORTA MODELO H 80X2,10 - 2" (qtd numérica no final)
+    if (qty === null) {
+      m = line.match(/^(.+?)\s+(?:[-–:]\s*)?(\d+(?:[.,]\d+)?)\s*x?$/i);
+      if (m) {
+        const candidateName = m[1].trim();
+        const candidateQty = Number(m[2].replace(',', '.'));
+        if (Number.isFinite(candidateQty) && candidateQty > 0 && candidateQty < 100000 && /[a-zA-ZÀ-ÿ]{2,}/.test(candidateName)) {
+          qty = candidateQty;
+          rawName = candidateName;
+        }
+      }
+    }
+
+    // Caso 5: "50 CANELETA 15X15X25" (qtd numérica no início sem parecer código zerado tipo 00451)
+    if (qty === null) {
+      m = line.match(/^(\d+(?:[.,]\d+)?)\s*[-–:]?\s+(.+)$/);
+      if (m) {
+        const qtyToken = m[1];
+        const looksLikeProductCode = /^0\d+$/.test(qtyToken) && qtyToken.length >= 3;
+        const candidateQty = Number(qtyToken.replace(',', '.'));
+        const candidateName = m[2].trim();
+        if (!looksLikeProductCode && Number.isFinite(candidateQty) && candidateQty > 0 && candidateQty < 10000 && /[a-zA-ZÀ-ÿ]{2,}/.test(candidateName)) {
+          qty = candidateQty;
+          rawName = candidateName;
         }
       }
     }
@@ -1007,9 +1132,8 @@ export function parseOrderScreenshotText(rawText) {
     // Só aceita linhas que tenham uma quantidade explícita (evita pegar menus/botões do sistema)
     if (qty === null) continue;
 
-    // Limpa sobras de pontuação no início/fim do nome
-    nome = nome.replace(/^[\s\-–:,.;()]+|[\s\-–:,.;()]+$/g, '').trim();
-    if (nome.length >= 3 && qty > 0) {
+    const nome = cleanProductNameFromOcr(rawName);
+    if (nome.length >= 2 && qty > 0) {
       items.push({ nomeProduto: nome, quantidade: qty });
     }
   }

@@ -1274,7 +1274,7 @@ test('Marceneiro atualiza status e seleciona marceneiros direto no item do Termo
   assert.ok(db.notificacoes.some((n) => n.tipo === 'PEDIDO_PRONTO' && n.refId === '116585'));
 });
 
-test('Leitura de print de pedido (parseOrderScreenshotText) extrai nome e quantidade', () => {
+test('Leitura de print de pedido (parseOrderScreenshotText) extrai apenas nome e quantidade (sem UN/PC/código) e suporta 20+ itens', () => {
   const sample = `
     Rensoftware Balcão - CTRL+F6
     Emissão vendedor — Ctrl+B
@@ -1287,13 +1287,32 @@ test('Leitura de print de pedido (parseOrderScreenshotText) extrai nome e quanti
     2x PORTA MODELO H 80X2,10
     50 CANELETA 15X15X25 R$ 4,50
     ADUELA 14CM - 3 UN
+    00123 PORTA LISA 80X2,10 UN 4
+    14520 PORTA MACICA 90X2,10 PC 2,00 350,00 700,00
+    PM005 - BLOCO 14X19X39 - UN - 120
+    01 789001 JANELA 1,20X1,00 PÇ 5
     TOTAL R$ 520,00
   `;
   const items = parseOrderScreenshotText(sample);
-  assert.equal(items.length, 3);
+  assert.equal(items.length, 7);
   assert.deepEqual(items[0], { nomeProduto: 'PORTA MODELO H 80X2,10', quantidade: 2 });
   assert.deepEqual(items[1], { nomeProduto: 'CANELETA 15X15X25', quantidade: 50 });
   assert.deepEqual(items[2], { nomeProduto: 'ADUELA 14CM', quantidade: 3 });
+  assert.deepEqual(items[3], { nomeProduto: 'PORTA LISA 80X2,10', quantidade: 4 });
+  assert.deepEqual(items[4], { nomeProduto: 'PORTA MACICA 90X2,10', quantidade: 2 });
+  assert.deepEqual(items[5], { nomeProduto: 'BLOCO 14X19X39', quantidade: 120 });
+  assert.deepEqual(items[6], { nomeProduto: 'JANELA 1,20X1,00', quantidade: 5 });
+
+  // Teste com 25 itens (mais de 20 peças)
+  const manyLines = Array.from({ length: 25 }, (_, i) => {
+    const cod = String(1000 + i).padStart(5, '0');
+    const unit = i % 2 === 0 ? 'UN' : 'PC';
+    return `${cod} ITEM TESTE NUMERO ${i + 1} ${unit} ${i + 1}`;
+  }).join('\n');
+  const manyItems = parseOrderScreenshotText(manyLines);
+  assert.equal(manyItems.length, 25);
+  assert.deepEqual(manyItems[0], { nomeProduto: 'ITEM TESTE NUMERO 1', quantidade: 1 });
+  assert.deepEqual(manyItems[24], { nomeProduto: 'ITEM TESTE NUMERO 25', quantidade: 25 });
 });
 
 test('Cadastro de vários produtos em lote (parseBulkProductsText + SAVE_PRODUCTS_BULK)', () => {
