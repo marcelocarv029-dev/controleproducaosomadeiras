@@ -135,6 +135,187 @@ function mergeOverlappingOcrLines(sliceTexts) {
   return merged.join('\n');
 }
 
+function openPrintCompareOverlay({ imageUrl, items, title = '👁️ Conferir Print × Termo', onApply }) {
+  if (!imageUrl) {
+    showToast('Nenhum print carregado para comparar.', 'warning');
+    return;
+  }
+
+  document.getElementById('print-compare-overlay')?.remove();
+
+  const workingItems = (items || []).map((it) => ({
+    ...it,
+    nomeProduto: String(it.nomeProduto || ''),
+    quantidade: Number(it.quantidade) || 0,
+    _checked: Boolean(it._checked)
+  }));
+  let zoomPct = 100;
+
+  const overlay = document.createElement('div');
+  overlay.id = 'print-compare-overlay';
+  overlay.className = 'compare-backdrop';
+  overlay.innerHTML = `
+    <div class="compare-box" role="dialog" aria-modal="true" aria-label="Comparar print com termo">
+      <div class="modal-header" style="margin-bottom:0;flex-shrink:0;">
+        <h3 class="modal-title" style="font-size:1.05rem;">${escapeHtml(title)}</h3>
+        <button type="button" class="btn btn-outline btn-sm" id="cmp-close-btn">✕</button>
+      </div>
+
+      <div class="compare-grid">
+        <div class="compare-pane">
+          <div class="compare-pane-head">
+            <span>📸 Print Original</span>
+            <div style="display:flex;align-items:center;gap:4px;">
+              <button type="button" class="btn btn-outline btn-sm" id="cmp-zoom-out" title="Diminuir zoom" style="min-height:28px;padding:0 8px;">−</button>
+              <span id="cmp-zoom-lbl" style="min-width:44px;text-align:center;font-size:0.78rem;">100%</span>
+              <button type="button" class="btn btn-outline btn-sm" id="cmp-zoom-in" title="Aumentar zoom" style="min-height:28px;padding:0 8px;">+</button>
+              <button type="button" class="btn btn-outline btn-sm" id="cmp-zoom-fit" title="Ajustar à tela" style="min-height:28px;padding:0 8px;font-size:0.74rem;">Ajustar</button>
+            </div>
+          </div>
+          <div class="compare-img-stage">
+            <img id="cmp-print-img" src="${escapeHtml(imageUrl)}" alt="Print do pedido" />
+          </div>
+        </div>
+
+        <div class="compare-pane">
+          <div class="compare-pane-head">
+            <span id="cmp-items-lbl">📋 Itens do Termo (0)</span>
+            <span id="cmp-checked-lbl" style="color:var(--green);font-size:0.78rem;">0 conferidos</span>
+          </div>
+          <div class="compare-items-scroll" id="cmp-items-list"></div>
+          <div style="padding:8px;border-top:1px solid var(--border);background:var(--surface);">
+            <button type="button" class="btn btn-outline btn-sm btn-block" id="cmp-add-row">+ Adicionar linha</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;flex-shrink:0;">
+        <button type="button" class="btn btn-outline" id="cmp-cancel-btn">Fechar</button>
+        <button type="button" class="btn btn-success" id="cmp-apply-btn" style="font-weight:800;">✅ Salvar Conferência</button>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+
+  const imgEl = overlay.querySelector('#cmp-print-img');
+  const zoomLbl = overlay.querySelector('#cmp-zoom-lbl');
+  const listEl = overlay.querySelector('#cmp-items-list');
+  const itemsLbl = overlay.querySelector('#cmp-items-lbl');
+  const checkedLbl = overlay.querySelector('#cmp-checked-lbl');
+
+  const closeOverlay = () => {
+    document.removeEventListener('keydown', onKeyDown);
+    overlay.remove();
+  };
+
+  const onKeyDown = (ev) => {
+    if (ev.key === 'Escape') closeOverlay();
+  };
+  document.addEventListener('keydown', onKeyDown);
+
+  const applyZoom = () => {
+    if (!imgEl || !zoomLbl) return;
+    zoomLbl.textContent = `${zoomPct}%`;
+    if (zoomPct === 100) {
+      imgEl.style.maxWidth = '100%';
+      imgEl.style.width = 'auto';
+    } else {
+      imgEl.style.maxWidth = 'none';
+      imgEl.style.width = `${zoomPct}%`;
+    }
+  };
+
+  const updateCounters = () => {
+    const total = workingItems.length;
+    const checked = workingItems.filter((r) => r._checked).length;
+    if (itemsLbl) itemsLbl.textContent = `📋 Itens do Termo (${total})`;
+    if (checkedLbl) checkedLbl.textContent = `${checked}/${total} conferidos`;
+  };
+
+  const renderRows = () => {
+    updateCounters();
+    if (!listEl) return;
+    if (workingItems.length === 0) {
+      listEl.innerHTML = `<div class="empty-state" style="padding:14px;">Nenhum item na lista. Toque em "+ Adicionar linha".</div>`;
+      return;
+    }
+
+    listEl.innerHTML = workingItems.map((row, idx) => `
+      <div class="compare-row ${row._checked ? 'checked' : ''}" data-ridx="${idx}">
+        <input type="checkbox" class="cmp-row-check" data-idx="${idx}" ${row._checked ? 'checked' : ''} title="Marcar como conferido" style="width:18px;height:18px;flex-shrink:0;cursor:pointer;accent-color:var(--green);" />
+        <span class="text-muted" style="font-size:0.74rem;font-weight:800;min-width:18px;text-align:center;">${idx + 1}</span>
+        <input type="text" class="input cmp-row-nome" data-idx="${idx}" value="${escapeHtml(row.nomeProduto)}" placeholder="Nome do produto" style="flex:1;min-height:36px;padding:4px 8px;font-size:0.86rem;" />
+        <input type="number" min="0.01" step="any" class="input cmp-row-qty" data-idx="${idx}" value="${row.quantidade}" placeholder="Qtd" style="width:68px;min-height:36px;padding:4px 6px;text-align:center;font-weight:800;font-size:0.86rem;" />
+        <button type="button" class="btn btn-danger btn-sm cmp-row-del" data-idx="${idx}" title="Remover item" style="min-height:36px;padding:0 8px;">🗑️</button>
+      </div>
+    `).join('');
+
+    listEl.querySelectorAll('.cmp-row-check').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        const idx = Number(chk.dataset.idx);
+        workingItems[idx]._checked = chk.checked;
+        chk.closest('.compare-row')?.classList.toggle('checked', chk.checked);
+        updateCounters();
+      });
+    });
+
+    listEl.querySelectorAll('.cmp-row-nome').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        workingItems[Number(inp.dataset.idx)].nomeProduto = inp.value;
+      });
+    });
+
+    listEl.querySelectorAll('.cmp-row-qty').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        workingItems[Number(inp.dataset.idx)].quantidade = Number(inp.value) || 0;
+      });
+    });
+
+    listEl.querySelectorAll('.cmp-row-del').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        workingItems.splice(Number(btn.dataset.idx), 1);
+        renderRows();
+      });
+    });
+  };
+
+  overlay.querySelector('#cmp-close-btn')?.addEventListener('click', closeOverlay);
+  overlay.querySelector('#cmp-cancel-btn')?.addEventListener('click', closeOverlay);
+  overlay.addEventListener('click', (ev) => {
+    if (ev.target === overlay) closeOverlay();
+  });
+
+  overlay.querySelector('#cmp-zoom-in')?.addEventListener('click', () => {
+    zoomPct = Math.min(300, zoomPct + 25);
+    applyZoom();
+  });
+  overlay.querySelector('#cmp-zoom-out')?.addEventListener('click', () => {
+    zoomPct = Math.max(50, zoomPct - 25);
+    applyZoom();
+  });
+  overlay.querySelector('#cmp-zoom-fit')?.addEventListener('click', () => {
+    zoomPct = 100;
+    applyZoom();
+  });
+
+  overlay.querySelector('#cmp-add-row')?.addEventListener('click', () => {
+    workingItems.push({ nomeProduto: '', quantidade: 1, _checked: false });
+    renderRows();
+    if (listEl) listEl.scrollTop = listEl.scrollHeight;
+  });
+
+  overlay.querySelector('#cmp-apply-btn')?.addEventListener('click', () => {
+    if (typeof onApply === 'function') {
+      const cleaned = workingItems.map(({ _checked, ...rest }) => rest);
+      onApply(cleaned);
+    }
+    closeOverlay();
+  });
+
+  renderRows();
+}
+
 function copyTextToClipboard(text) {
   if (navigator.clipboard && navigator.clipboard.writeText) {
     return navigator.clipboard.writeText(text).then(() => true).catch(() => false);
@@ -1132,12 +1313,31 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
               : [],
             builder: createEmptyItem(draftPreloadItem),
             editingItemIdx: null,
-            moveisOpen: false
+            moveisOpen: false,
+            printPreviewUrl: ''
           };
           draftPreloadItem = null;
         }
 
         const draft = persistedSalesUi.draft;
+
+        const clearDraftPrintUrl = () => {
+          if (draft.printPreviewUrl && draft.printPreviewUrl.startsWith('blob:')) {
+            try { URL.revokeObjectURL(draft.printPreviewUrl); } catch {}
+          }
+          draft.printPreviewUrl = '';
+        };
+
+        const setDraftPrintFile = (file) => {
+          if (!file) return '';
+          clearDraftPrintUrl();
+          try {
+            draft.printPreviewUrl = URL.createObjectURL(file);
+          } catch {
+            draft.printPreviewUrl = '';
+          }
+          return draft.printPreviewUrl;
+        };
 
         function drawForm(focusSelector = null) {
           const customTags = Array.isArray(db.config?.servicosPersonalizados) ? db.config.servicosPersonalizados : [];
@@ -1223,6 +1423,11 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                     📋 COLAR (CTRL+V)
                   </button>
                 </div>
+                ${draft.printPreviewUrl ? `
+                  <button type="button" class="btn btn-soft-amber btn-sm btn-block" id="trm-compare-print-btn" style="margin-top:8px;">
+                    👁️ Conferir Print × Termo
+                  </button>
+                ` : ''}
                 <div class="text-muted" style="font-size:0.76rem;font-weight:600;text-align:center;margin-top:4px;">
                   Envie um print ou cole (Ctrl+V) texto/imagem — os itens vão direto para a lista abaixo.
                 </div>
@@ -1350,8 +1555,15 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
               </div>
 
               <!-- LISTA DE PRODUTOS DO TERMO -->
-              <div class="section-title" style="margin-top:4px;margin-bottom:8px;">
-                📋 Lista de Produtos do Termo (${draft.draftItems.length})
+              <div class="row-between" style="margin-top:4px;margin-bottom:8px;gap:8px;flex-wrap:wrap;">
+                <div class="section-title" style="margin:0;">
+                  📋 Lista de Produtos do Termo (${draft.draftItems.length})
+                </div>
+                ${draft.printPreviewUrl ? `
+                  <button type="button" class="btn btn-soft-blue btn-sm" id="trm-compare-list-btn" title="Abrir popup para comparar o print com os itens do termo">
+                    👁️ Comparar Print
+                  </button>
+                ` : ''}
               </div>
 
               <div id="trm-items-list" class="stack" style="gap:8px;margin-bottom:14px;">
@@ -1868,10 +2080,34 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
             });
           });
 
+          const openDraftCompareOverlay = () => {
+            syncInputsToDraft();
+            openPrintCompareOverlay({
+              imageUrl: draft.printPreviewUrl,
+              items: draft.draftItems,
+              title: '👁️ Conferir Print × Termo',
+              onApply: (updatedRows) => {
+                draft.draftItems = updatedRows
+                  .map((r) => ({
+                    ...(r.id ? r : createEmptyItem(r)),
+                    nomeProduto: String(r.nomeProduto || '').trim(),
+                    quantidade: Number(r.quantidade) || 0
+                  }))
+                  .filter((r) => r.nomeProduto && r.quantidade > 0);
+                drawForm();
+                showToast('✅ Conferência salva na lista do termo!');
+              }
+            });
+          };
+
+          document.getElementById('trm-compare-print-btn')?.addEventListener('click', openDraftCompareOverlay);
+          document.getElementById('trm-compare-list-btn')?.addEventListener('click', openDraftCompareOverlay);
+
           const openImportReviewModal = ({ imageFile = null, initialText = '' }) => {
             syncInputsToDraft();
             let parsedRows = [];
             let rawText = initialText || '';
+            const previewUrl = imageFile ? setDraftPrintFile(imageFile) : '';
 
             openModal({
               title: imageFile ? '📸 Lendo Print do Pedido' : '📋 Colar Itens do Pedido',
@@ -1890,9 +2126,16 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                       <textarea id="ocr-paste-area" class="textarea" style="min-height:84px;font-size:0.86rem;" placeholder="Ex:&#10;2x PORTA MODELO H 80X2,10&#10;50 CANELETA 15X15X25">${escapeHtml(rawText)}</textarea>
                     </div>
                   ` : ''}
-                  <p class="text-muted" style="margin:0 0 8px;font-size:0.84rem;font-weight:600;">
-                    <strong id="ocr-count-lbl">0 itens encontrados</strong> (apenas <strong>nome</strong> e <strong>quantidade</strong>). Edite ou delete antes de adicionar:
-                  </p>
+                  <div class="row-between" style="gap:8px;margin-bottom:8px;flex-wrap:wrap;align-items:center;">
+                    <p class="text-muted" style="margin:0;font-size:0.84rem;font-weight:600;flex:1;min-width:180px;">
+                      <strong id="ocr-count-lbl">0 itens encontrados</strong> (apenas <strong>nome</strong> e <strong>quantidade</strong>). Edite ou delete antes de adicionar:
+                    </p>
+                    ${previewUrl ? `
+                      <button type="button" class="btn btn-soft-blue btn-sm" id="ocr-compare-btn" title="Abrir popup para comparar o print com os itens lidos" style="white-space:nowrap;">
+                        👁️ Comparar Print
+                      </button>
+                    ` : ''}
+                  </div>
                   <div id="ocr-items-list" class="stack" style="gap:8px;margin-bottom:10px;max-height:42vh;overflow-y:auto;"></div>
                   <button type="button" class="btn btn-outline btn-sm btn-block" id="ocr-add-row" style="margin-bottom:10px;">+ Adicionar linha</button>
                   ${imageFile ? `
@@ -2016,6 +2259,22 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                   pasteArea.focus();
                 }
 
+                document.getElementById('ocr-compare-btn')?.addEventListener('click', () => {
+                  openPrintCompareOverlay({
+                    imageUrl: previewUrl,
+                    items: parsedRows,
+                    title: '👁️ Conferir Print × Itens Lidos',
+                    onApply: (updatedRows) => {
+                      parsedRows = updatedRows.map((r) => ({
+                        nomeProduto: String(r.nomeProduto || ''),
+                        quantidade: Number(r.quantidade) || 0
+                      }));
+                      renderParsedRows();
+                      showToast('✅ Conferência atualizada!');
+                    }
+                  });
+                });
+
                 document.getElementById('ocr-add-row')?.addEventListener('click', () => {
                   parsedRows.push({ nomeProduto: '', quantidade: 1 });
                   renderParsedRows();
@@ -2104,6 +2363,7 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
           });
 
           document.getElementById('trm-cancel-form')?.addEventListener('click', () => {
+            clearDraftPrintUrl();
             editingTerm = null;
             persistedSalesUi.editingTerm = null;
             persistedSalesUi.draft = null;
@@ -2158,6 +2418,7 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
             }, { waitForSync: true });
 
             if (res.ok) {
+              clearDraftPrintUrl();
               editingTerm = null;
               persistedSalesUi.editingTerm = null;
               persistedSalesUi.draft = null;
