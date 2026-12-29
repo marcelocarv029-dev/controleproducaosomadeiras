@@ -906,11 +906,13 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
 
           const ensureTermWithToken = async (termo) => {
             if (!termo) return null;
-            if (termo.assinaturaToken) return termo;
-            const res = await onMutate('ENSURE_TERM_SIGNATURE_TOKEN', { termoId: termo.id });
+            const res = await onMutate('ENSURE_TERM_SIGNATURE_TOKEN', { termoId: termo.id }, { waitForSync: true });
             if (!res.ok || !res.termo) {
               showToast(res.error || 'Não foi possível gerar o link deste termo.', 'error');
               return null;
+            }
+            if (res.syncOk === false) {
+              showToast('⚠️ Sem conexão com o servidor agora. O link funcionará quando sincronizar.', 'warning', 4500);
             }
             return res.termo;
           };
@@ -951,7 +953,7 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                 message: `Deseja invalidar a assinatura atual do Pedido #${found?.numeroPedido || ''} (${found?.cliente || ''}) e gerar um novo link para assinar novamente?`,
                 confirmLabel: 'Gerar Novo Link',
                 onConfirm: async () => {
-                  const res = await onMutate('RESET_TERM_SIGNATURE', { termoId: btn.dataset.id });
+                  const res = await onMutate('RESET_TERM_SIGNATURE', { termoId: btn.dataset.id }, { waitForSync: true });
                   if (res.ok) showToast('🔄 Novo link de assinatura gerado!');
                   else showToast(res.error || 'Erro ao gerar novo link', 'error');
                 }
@@ -2029,7 +2031,7 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
               telefone: draft.formTelefone.trim(),
               observacoes: draft.formObs.trim(),
               itens: draft.draftItems
-            });
+            }, { waitForSync: true });
 
             if (res.ok) {
               editingTerm = null;

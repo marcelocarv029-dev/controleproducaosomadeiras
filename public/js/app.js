@@ -65,12 +65,20 @@ function navigate(route, params = {}) {
   render();
 }
 
-async function handleMutate(type, payload) {
+async function handleMutate(type, payload, options = {}) {
   const res = await mutateAndQueue(db, type, payload, currentUser);
   if (res.ok) {
     await syncManager.refreshPendingCount();
-    // Trigger background sync without blocking UI
-    syncManager.syncNow();
+    if (options?.waitForSync) {
+      const syncRes = await syncManager.syncNow();
+      if (res.termo?.id && Array.isArray(db?.termosProducao)) {
+        res.termo = db.termosProducao.find((t) => t.id === res.termo.id) || res.termo;
+      }
+      res.syncOk = Boolean(syncRes?.ok);
+    } else {
+      // Trigger background sync without blocking UI
+      syncManager.syncNow();
+    }
     render();
   }
   return res;

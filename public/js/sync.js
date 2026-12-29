@@ -36,14 +36,16 @@ export function createSyncManager({ getState, setState, onStatusChange, onSyncEr
     return pendingCount;
   }
 
-  async function syncNow() {
-    if (syncingNow) return;
+  let activeSyncPromise = null;
+  let rerunQueued = false;
+
+  async function runSingleSyncPass() {
     const ops = await getOutboxOps();
     pendingCount = ops.length;
 
     if (!navigator.onLine) {
       notify(SYNC_STATUS.OFFLINE, pendingCount);
-      return;
+      return false;
     }
 
     syncingNow = true;
@@ -62,7 +64,7 @@ export function createSyncManager({ getState, setState, onStatusChange, onSyncEr
         if (res.status === 401) {
           syncingNow = false;
           if (onUnauthorized) onUnauthorized();
-          return;
+          return false;
         }
         if (!res.ok) throw new Error('Falha no sync');
         const data = await res.json();
@@ -89,6 +91,7 @@ export function createSyncManager({ getState, setState, onStatusChange, onSyncEr
         syncingNow = false;
         const left = await getOutboxOps();
         notify(SYNC_STATUS.SYNCED, left.length);
+        return true;
       } else {
         // Pull latest state from server if reachable
         const res = await fetch('/api/state', {
@@ -99,7 +102,7 @@ export function createSyncManager({ getState, setState, onStatusChange, onSyncEr
         if (res.status === 401) {
           syncingNow = false;
           if (onUnauthorized) onUnauthorized();
-          return;
+          return false;
         }
         if (!res.ok) throw new Error('API indisponível');
         const data = await res.json();
@@ -115,6 +118,7 @@ export function createSyncManager({ getState, setState, onStatusChange, onSyncEr
         }
         syncingNow = false;
         notify(SYNC_STATUS.SYNCED, 0);
+        return true;
       }
     } catch {
       serverAvailable = false;
@@ -122,6 +126,27 @@ export function createSyncManager({ getState, setState, onStatusChange, onSyncEr
       const left = await getOutboxOps();
       // If browser is online but static hosting has no /api, show offline badge only when queue has pending ops or network is truly down
       notify(navigator.onLine && left.length === 0 ? SYNC_STATUS.SYNCED : SYNC_STATUS.OFFLINE, left.length);
+      return false;
+    }
+  }
+
+  async function syncNow() {
+    if (activeSyncPromise) {
+      rerunQueued = true;
+      return activeSyncPromise;
+    }
+    activeSyncPromise = (async () => {
+      let lastOk = true;
+      do {
+        rerunQueued = false;
+        lastOk = await runSingleSyncPass();
+      } while (rerunQueued && navigator.onLine);
+      return { ok: lastOk };
+    })();
+    try {
+      return await activeSyncPromise;
+    } finally {
+      activeSyncPromise = null;
     }
   }
 

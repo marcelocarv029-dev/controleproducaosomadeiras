@@ -2917,14 +2917,14 @@ export function applySyncOp(db, op) {
         existing.itens = itens;
         existing.atualizadoEm = nowIso;
         existing.atualizadoPorId = actorId;
-        existing.assinaturaToken = existing.assinaturaToken || generateTermSignatureToken();
+        existing.assinaturaToken = existing.assinaturaToken || p.assinaturaToken || generateTermSignatureToken();
         if (changedContract && existing.assinaturaCliente?.status === 'ASSINADO') {
           existing.assinaturaCliente = {
             status: 'PENDENTE',
             invalidadaEm: nowIso,
             motivoInvalidacao: 'Termo alterado após assinatura'
           };
-          existing.assinaturaToken = generateTermSignatureToken();
+          existing.assinaturaToken = p.assinaturaToken || generateTermSignatureToken();
         } else if (!existing.assinaturaCliente) {
           existing.assinaturaCliente = { status: 'PENDENTE' };
         }
@@ -3002,7 +3002,7 @@ export function applySyncOp(db, op) {
         invalidadaEm: nowIso,
         motivoInvalidacao: motivo
       };
-      termo.assinaturaToken = generateTermSignatureToken();
+      termo.assinaturaToken = p.assinaturaToken || generateTermSignatureToken();
       termo.atualizadoEm = nowIso;
       addAuditLog(db, 'termo', termo.id, 'REDEFINIR_ASSINATURA', actorId, actorName, null, { motivo });
       result.termo = termo;

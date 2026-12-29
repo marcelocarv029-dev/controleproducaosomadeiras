@@ -1,6 +1,6 @@
 import { createInitialDatabase } from './seed.js';
 import { applySyncOp, purgeDemoData } from './logic.js';
-import { generateId, getLocalDateStr, getLocalTimeStr, hashPassword, verifyPassword } from './utils.js';
+import { generateId, generateSecureToken, getLocalDateStr, getLocalTimeStr, hashPassword, verifyPassword } from './utils.js';
 
 const IDB_NAME = 'controle_producao_somadeiras';
 const IDB_VERSION = 1;
@@ -288,6 +288,26 @@ export async function mutateAndQueue(currentState, type, payload, actor) {
     data: payload?.data || getLocalDateStr(now),
     hora: payload?.hora || getLocalTimeStr(now)
   };
+
+  // Garante IDs e tokens determinísticos entre navegador offline-first e servidor (/api/sync)
+  if (type === 'SAVE_PRODUCTION_TERM') {
+    if (!stampedPayload.id) {
+      stampedPayload.id = generateId('trm');
+    }
+    if (!stampedPayload.assinaturaToken) {
+      stampedPayload.assinaturaToken = generateSecureToken(32);
+    }
+    if (Array.isArray(stampedPayload.itens)) {
+      stampedPayload.itens = stampedPayload.itens.map((it) => ({
+        ...it,
+        id: it?.id || generateId('it')
+      }));
+    }
+  } else if (type === 'ENSURE_TERM_SIGNATURE_TOKEN' || type === 'RESET_TERM_SIGNATURE') {
+    if (!stampedPayload.assinaturaToken) {
+      stampedPayload.assinaturaToken = generateSecureToken(32);
+    }
+  }
 
   const op = {
     opId: generateId('op'),

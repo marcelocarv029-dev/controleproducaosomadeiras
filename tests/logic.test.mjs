@@ -7,6 +7,7 @@ import { EventEmitter } from 'node:events';
 import { Writable } from 'node:stream';
 
 import { createInitialDatabase } from '../public/js/seed.js';
+import { mutateAndQueue } from '../public/js/db.js';
 import { getLocalDateStr, getLocalTimeStr, addDays, getMonthBounds, hashPassword, verifyPassword } from '../public/js/utils.js';
 import {
   SECTORS,
@@ -1987,5 +1988,63 @@ test('Endpoint público /api/termo-publico GET e POST sem autenticação', async
     assert.equal(JSON.parse(getAfter.body).termo.assinaturaCliente.status, 'ASSINADO');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Paridade cliente/servidor do assinaturaToken via mutateAndQueue (SAVE, ENSURE e RESET)', async () => {
+  const prevStorage = globalThis.localStorage;
+  const mem = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: (k) => mem.delete(k)
+  };
+
+  try {
+    const clientDb = createTestDatabase();
+    const serverDb = JSON.parse(JSON.stringify(clientDb));
+    const actor = clientDb.usuarios.find((u) => u.perfil === ROLES.ADMIN);
+
+    const localSave = await mutateAndQueue(clientDb, 'SAVE_PRODUCTION_TERM', {
+      cliente: 'CARLOS PEREIRA',
+      numeroPedido: '998877',
+      prazo: '2027-05-01',
+      itens: [{ nomeProduto: 'Porta 0,80', setor: SECTORS.MARCENARIA, quantidade: 2, unidade: 'UN' }]
+    }, actor);
+    assert.equal(localSave.ok, true);
+    const serverSave = applySyncOp(serverDb, localSave.op);
+    assert.equal(serverSave.ok, true);
+    assert.equal(localSave.termo.id, serverSave.termo.id);
+    assert.equal(localSave.termo.assinaturaToken, serverSave.termo.assinaturaToken);
+
+    const firstToken = serverSave.termo.assinaturaToken;
+    const localReset = await mutateAndQueue(clientDb, 'RESET_TERM_SIGNATURE', {
+      termoId: localSave.termo.id
+    }, actor);
+    assert.equal(localReset.ok, true);
+    const serverReset = applySyncOp(serverDb, localReset.op);
+    assert.equal(serverReset.ok, true);
+    assert.equal(localReset.termo.assinaturaToken, serverReset.termo.assinaturaToken);
+    assert.notEqual(localReset.termo.assinaturaToken, firstToken);
+
+    // Termo legado sem token recebe exatamente o mesmo token no cliente e no servidor
+    const legacy = {
+      id: 'trm_sem_tok',
+      numeroPedido: '4455',
+      cliente: 'ANA',
+      prazo: '2027-06-01',
+      status: 'ABERTO',
+      itens: [{ id: 'it1', nomeProduto: 'Estaca 2M', setor: SECTORS.PRE_MOLDADOS, quantidade: 5, unidade: 'UN' }]
+    };
+    clientDb.termosProducao.push(JSON.parse(JSON.stringify(legacy)));
+    serverDb.termosProducao.push(JSON.parse(JSON.stringify(legacy)));
+
+    const localEnsure = await mutateAndQueue(clientDb, 'ENSURE_TERM_SIGNATURE_TOKEN', {
+      termoId: 'trm_sem_tok'
+    }, actor);
+    const serverEnsure = applySyncOp(serverDb, localEnsure.op);
+    assert.equal(localEnsure.termo.assinaturaToken, serverEnsure.termo.assinaturaToken);
+  } finally {
+    globalThis.localStorage = prevStorage;
   }
 });
