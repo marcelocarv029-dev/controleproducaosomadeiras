@@ -981,9 +981,10 @@ function cleanProductNameFromOcr(rawName) {
   // Remove códigos numéricos longos (EAN/SKU >= 4 dígitos) soltos no final antes da unidade/qtd
   nome = nome.replace(/\s+\d{5,}\s*$/, '');
 
-  // Remove unidades explícitas isoladas (UN, PC, PÇ, UND, UNID, PCS, PÇS, PEÇA, PEÇAS, UNIT)
-  // Não remove "M" isolado para não estragar nomes como "MODELO H" ou medidas
-  const safeUnitTokenRe = /\b(?:unid\.?|und\.?|un\.?|unit\.?|p[çc]s?\.?|pcs?\.?|pe[çc]as?)\b/gi;
+  // Remove unidades explícitas isoladas (UN, PC, PÇ, UND, UNID, PCS, PÇS, UNIT)
+  // Não remove "PEÇA"/"PECA" (pode fazer parte do nome do produto, ex.: "PECA MACARANDUBA 5X13CM")
+  // nem "M" isolado para não estragar nomes como "MODELO H" ou medidas
+  const safeUnitTokenRe = /\b(?:unid\.?|und\.?|un\.?|unit\.?|p[çc]s?\.?|pcs?\.?)\b/gi;
   nome = nome.replace(safeUnitTokenRe, ' ');
 
   // Remove pontuação/separadores sobrando no início ou fim
@@ -1038,6 +1039,44 @@ function stripTrailingPriceColumns(rawLine) {
 }
 
 /**
+ * Converte token numérico lido via OCR para quantidade numérica, corrigindo
+ * vírgulas perdidas ou trocadas em prints ERP com 4 casas decimais (ex.: "4,0000", "40000", "4000", "4 0000", "4'0000").
+ */
+function parseOcrQuantityToken(rawToken, { hasFourDecimals = false } = {}) {
+  const token = String(rawToken || '').trim();
+  if (!token) return NaN;
+
+  // Ex.: "4 0000", "4,0000", "4.0000", "4'0000", "4;0000", "4:0000"
+  const explicitFour = token.match(/^(\d+)[.,;:'’`\s](\d{4})$/);
+  if (explicitFour) {
+    return Number(`${explicitFour[1]}.${explicitFour[2]}`);
+  }
+
+  // Ex.: "4 000", "4,000", "4'000", "4.000" (quando o print usa 4 casas decimais ou vírgula/apóstrofo)
+  const explicitThree = token.match(/^(\d+)([.,;:'’`\s])(\d{3})$/);
+  if (explicitThree && (hasFourDecimals || explicitThree[2] !== '.')) {
+    return Number(`${explicitThree[1]}.${explicitThree[3]}`);
+  }
+
+  // Ex.: "4,50", "4.50", "2'5", "3;00"
+  const genericDec = token.match(/^(\d+)[.,;:'’`](\d{1,2})$/);
+  if (genericDec) {
+    return Number(`${genericDec[1]}.${genericDec[2]}`);
+  }
+
+  // Se o print é de tabela ERP com 4 casas decimais e o OCR apagou a vírgula:
+  // "40000" -> 4, "280000" -> 28, "8500000" -> 850, "4000" -> 4
+  if (hasFourDecimals && /^\d+$/.test(token)) {
+    const dropFour = token.match(/^([1-9]\d*)0{4}$/);
+    if (dropFour) return Number(dropFour[1]);
+    const dropThree = token.match(/^([1-9]\d{0,2})0{3}$/);
+    if (dropThree) return Number(dropThree[1]);
+  }
+
+  return Number(token.replace(',', '.'));
+}
+
+/**
  * Extrai pares simples { nomeProduto, quantidade } de texto OCR de print de pedido ou texto colado.
  * Remove códigos de produto, unidades (UN/PC/etc.), preços e ruídos de interface (Rensoftware Balcão, Ctrl+, etc.).
  */
@@ -1050,13 +1089,17 @@ export function parseOrderScreenshotText(rawText) {
   const noiseStartRe = /^(pedido|cliente|data|hora|emissao|prazo|telefone|fone|cpf|cnpj|endereco|bairro|cidade|subtotal|total|desconto|frete|pagamento|obs|observa|assinatura|vendedor|pagina|orcamento|valor|preco|unit|item|descricao|qtd|quant|busca de produto|pesquisar|excluir item|alterar item|incluir|gravar|salvar|cancelar|fechar|imprimir|confirmar|finalizar|rensoftware|balcao|consulta|caixa|troco|condicao|forma de pag|status|situacao)\b/i;
   const noiseAnywhereRe = /(rensoftware|balcao|ctrl\s*\+|ctr\s*\+|alt\s*\+|busca de produto|pesquisar a par|excluir item|alterar item|emissao vendedor|==|\d{2}\/\d{2}\/\d{4})/i;
   const unitWordPattern = '(?:unid\\.?|und\\.?|un\\.?|unit\\.?|p[çc]s?\\.?|pcs?\\.?|pe[çc]as?|m2|m²|kg|ton|jogos?|jg|d[úu]zias?|dz|cx|rl|br|lt|pct)';
+  const qtyPattern = '(\\d+(?:[.,;:\'’`]\\d{1,4}|\\s+0{3,4})?)';
+
+  const preprocessedLines = lines.map((l) => stripTrailingPriceColumns(l)).filter((l) => l && l.length >= 3);
+
+  // Detecta se o print usa formatação ERP com 4 casas decimais (ex.: "2,0000", "28,0000")
+  const fourDecimalCount = preprocessedLines.filter((l) => /\b\d+[.,;:'’`\s]\d{4}\s*$/.test(l)).length;
+  const hasFourDecimals = fourDecimalCount >= 1;
 
   const items = [];
 
-  for (const rawLine of lines) {
-    const line = stripTrailingPriceColumns(rawLine);
-    if (!line || line.length < 3) continue;
-
+  for (const line of preprocessedLines) {
     const norm = normalizeText(line);
     if (noiseStartRe.test(norm) || noiseAnywhereRe.test(norm)) continue;
     if (!/[a-zA-ZÀ-ÿ]{3,}/.test(line)) continue;
@@ -1064,11 +1107,11 @@ export function parseOrderScreenshotText(rawText) {
     let qty = null;
     let rawName = '';
 
-    // Caso 1: "... UN 2" / "... PC 3,00" (unidade seguida da quantidade no final — comum em tabelas ERP)
-    let m = line.match(new RegExp(`^(.+?)\\s+${unitWordPattern}\\s*[-–:]?\\s*(\\d+(?:[.,]\\d+)?)$`, 'i'));
+    // Caso 1: "... UN 2" / "... PC 3,0000" (unidade seguida da quantidade no final — comum em tabelas ERP)
+    let m = line.match(new RegExp(`^(.+?)\\s+${unitWordPattern}\\s*[-–:]?\\s*${qtyPattern}$`, 'i'));
     if (m) {
       const candidateName = m[1].trim();
-      const candidateQty = Number(m[2].replace(',', '.'));
+      const candidateQty = parseOcrQuantityToken(m[2], { hasFourDecimals });
       if (Number.isFinite(candidateQty) && candidateQty > 0 && candidateQty < 100000 && /[a-zA-ZÀ-ÿ]{2,}/.test(candidateName)) {
         qty = candidateQty;
         rawName = candidateName;
@@ -1077,10 +1120,10 @@ export function parseOrderScreenshotText(rawText) {
 
     // Caso 2: "... 2 UN" / "... 3 PC" / "... - 3 PÇ" (quantidade seguida da unidade no final)
     if (qty === null) {
-      m = line.match(new RegExp(`^(.+?)\\s+(?:[-–:]\\s*)?(\\d+(?:[.,]\\d+)?)\\s*${unitWordPattern}$`, 'i'));
+      m = line.match(new RegExp(`^(.+?)\\s+(?:[-–:]\\s*)?${qtyPattern}\\s*${unitWordPattern}$`, 'i'));
       if (m) {
         const candidateName = m[1].trim();
-        const candidateQty = Number(m[2].replace(',', '.'));
+        const candidateQty = parseOcrQuantityToken(m[2], { hasFourDecimals });
         if (Number.isFinite(candidateQty) && candidateQty > 0 && candidateQty < 100000 && /[a-zA-ZÀ-ÿ]{2,}/.test(candidateName)) {
           qty = candidateQty;
           rawName = candidateName;
@@ -1090,9 +1133,9 @@ export function parseOrderScreenshotText(rawText) {
 
     // Caso 3: "2x PORTA ..." / "2 UN PORTA ..." / "3 PC - ADUELA ..." (qtd explícita com unidade/x no início)
     if (qty === null) {
-      m = line.match(new RegExp(`^(\\d+(?:[.,]\\d+)?)\\s*(?:x|${unitWordPattern})\\s*[-–:]?\\s+(.+)$`, 'i'));
+      m = line.match(new RegExp(`^${qtyPattern}\\s*(?:x|${unitWordPattern})\\s*[-–:]?\\s+(.+)$`, 'i'));
       if (m) {
-        const candidateQty = Number(m[1].replace(',', '.'));
+        const candidateQty = parseOcrQuantityToken(m[1], { hasFourDecimals });
         const candidateName = m[2].trim();
         if (Number.isFinite(candidateQty) && candidateQty > 0 && candidateQty < 100000 && /[a-zA-ZÀ-ÿ]{2,}/.test(candidateName)) {
           qty = candidateQty;
@@ -1103,10 +1146,10 @@ export function parseOrderScreenshotText(rawText) {
 
     // Caso 4: "00123 PORTA MODELO H 80X2,10 2" / "PORTA MODELO H 80X2,10 - 2" (qtd numérica no final)
     if (qty === null) {
-      m = line.match(/^(.+?)\s+(?:[-–:]\s*)?(\d+(?:[.,]\d+)?)\s*x?$/i);
+      m = line.match(new RegExp(`^(.+?)\\s+(?:[-–:]\\s*)?${qtyPattern}\\s*x?$`, 'i'));
       if (m) {
         const candidateName = m[1].trim();
-        const candidateQty = Number(m[2].replace(',', '.'));
+        const candidateQty = parseOcrQuantityToken(m[2], { hasFourDecimals });
         if (Number.isFinite(candidateQty) && candidateQty > 0 && candidateQty < 100000 && /[a-zA-ZÀ-ÿ]{2,}/.test(candidateName)) {
           qty = candidateQty;
           rawName = candidateName;
@@ -1116,11 +1159,11 @@ export function parseOrderScreenshotText(rawText) {
 
     // Caso 5: "50 CANELETA 15X15X25" (qtd numérica no início sem parecer código zerado tipo 00451)
     if (qty === null) {
-      m = line.match(/^(\d+(?:[.,]\d+)?)\s*[-–:]?\s+(.+)$/);
+      m = line.match(new RegExp(`^${qtyPattern}\\s*[-–:]?\\s+(.+)$`));
       if (m) {
         const qtyToken = m[1];
         const looksLikeProductCode = /^0\d+$/.test(qtyToken) && qtyToken.length >= 3;
-        const candidateQty = Number(qtyToken.replace(',', '.'));
+        const candidateQty = parseOcrQuantityToken(qtyToken, { hasFourDecimals });
         const candidateName = m[2].trim();
         if (!looksLikeProductCode && Number.isFinite(candidateQty) && candidateQty > 0 && candidateQty < 10000 && /[a-zA-ZÀ-ÿ]{2,}/.test(candidateName)) {
           qty = candidateQty;

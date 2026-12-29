@@ -1315,6 +1315,37 @@ test('Leitura de print de pedido (parseOrderScreenshotText) extrai apenas nome e
   assert.deepEqual(manyItems[24], { nomeProduto: 'ITEM TESTE NUMERO 25', quantidade: 25 });
 });
 
+test('Leitura de print ERP com 4 casas decimais preserva PECA no nome e corrige vírgula perdida pelo OCR', () => {
+  const erpPrint = `
+    PECA MACARANDUBA 5X16CM 4,0MT PC 2,0000
+    RIPAO MACARANDUBA 4,5MT UN 28,0000
+    RIPAO MACARANDUBA 5,5MT UN 46,0000
+    RIPA MACARANDUBA 1,0MT 1X5 LINEAR UN 850,0000
+    RIPAO MACARANDUBA 3,0MT UN 28,0000
+    RIPAO MACARANDUBA 5,0MT UN 7,0000
+    SERVICOS MARCENARIA UN 5,0000
+    PECA MACARANDUBA 5X13CM 7,0MT PC 3,0000
+    PECA MACARANDUBA 5X13CM 3,5MT PC 3,0000
+    PECA MACARANDUBA 5X13CM 7,5MT PC 7,0000
+    PECA MACARANDUBA 5X13CM 3,0MT PC 4000
+    PECA MACARANDUBA 5X13CM 5,0MT PC 20000
+    PECA MACARANDUBA 5X13CM 6,0MT PC 2 0000
+    PECA MACARANDUBA 5X13CM 4,0MT PC 4.0000
+    PECA MACARANDUBA 5X13CM 2,5MT PC 3'0000
+  `;
+  const items = parseOrderScreenshotText(erpPrint);
+  assert.equal(items.length, 15);
+  assert.deepEqual(items[0], { nomeProduto: 'PECA MACARANDUBA 5X16CM 4,0MT', quantidade: 2 });
+  assert.deepEqual(items[1], { nomeProduto: 'RIPAO MACARANDUBA 4,5MT', quantidade: 28 });
+  assert.deepEqual(items[3], { nomeProduto: 'RIPA MACARANDUBA 1,0MT 1X5 LINEAR', quantidade: 850 });
+  assert.deepEqual(items[7], { nomeProduto: 'PECA MACARANDUBA 5X13CM 7,0MT', quantidade: 3 });
+  assert.deepEqual(items[10], { nomeProduto: 'PECA MACARANDUBA 5X13CM 3,0MT', quantidade: 4 });
+  assert.deepEqual(items[11], { nomeProduto: 'PECA MACARANDUBA 5X13CM 5,0MT', quantidade: 2 });
+  assert.deepEqual(items[12], { nomeProduto: 'PECA MACARANDUBA 5X13CM 6,0MT', quantidade: 2 });
+  assert.deepEqual(items[13], { nomeProduto: 'PECA MACARANDUBA 5X13CM 4,0MT', quantidade: 4 });
+  assert.deepEqual(items[14], { nomeProduto: 'PECA MACARANDUBA 5X13CM 2,5MT', quantidade: 3 });
+});
+
 test('Cadastro de vários produtos em lote (parseBulkProductsText + SAVE_PRODUCTS_BULK)', () => {
   const db = createInitialDatabase();
   const text = `

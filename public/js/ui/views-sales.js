@@ -46,10 +46,10 @@ function prepareOcrImageSlices(file) {
         const natW = img.naturalWidth || img.width;
         const natH = img.naturalHeight || img.height;
 
-        // Mantém boa legibilidade mesmo em prints compridos (20+ itens)
+        // Mantém boa legibilidade mesmo em prints compridos (20+ itens) ou recortes estreitos
         let scale = 1;
-        if (natW < 1200) {
-          scale = Math.min(2, 1400 / Math.max(1, natW));
+        if (natW < 1500) {
+          scale = Math.min(2.5, 1800 / Math.max(1, natW));
         } else if (natW > 2200) {
           scale = 2200 / natW;
         }
@@ -76,9 +76,9 @@ function prepareOcrImageSlices(file) {
             const imgData = ctx.getImageData(0, 0, targetW, sliceH);
             const d = imgData.data;
             for (let i = 0; i < d.length; i += 4) {
-              // Escala de cinza com leve aumento de contraste para OCR mais preciso
+              // Escala de cinza com contraste suave para não apagar vírgulas finas (ex.: 4,0000)
               const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-              const boosted = Math.max(0, Math.min(255, (gray - 128) * 1.25 + 128));
+              const boosted = Math.max(0, Math.min(255, (gray - 128) * 1.12 + 128));
               d[i] = boosted;
               d[i + 1] = boosted;
               d[i + 2] = boosted;
