@@ -1314,7 +1314,9 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
             builder: createEmptyItem(draftPreloadItem),
             editingItemIdx: null,
             moveisOpen: false,
-            printPreviewUrl: ''
+            printPreviewUrl: '',
+            batchServiceText: '',
+            selectedItemIds: []
           };
           draftPreloadItem = null;
         }
@@ -1566,15 +1568,64 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                 ` : ''}
               </div>
 
+              <!-- APLICAR SERVIÇO EM LOTE (TODOS OU ESPECÍFICOS) -->
+              ${draft.draftItems.length > 0 ? (() => {
+                if (!Array.isArray(draft.selectedItemIds)) draft.selectedItemIds = [];
+                const validIds = new Set(draft.draftItems.map((it) => it.id).filter(Boolean));
+                draft.selectedItemIds = draft.selectedItemIds.filter((id) => validIds.has(id));
+                const selCount = draft.selectedItemIds.length;
+                const batchTags = allServiceTags.filter((t) => t.label !== 'Sem serviço');
+                return `
+                  <div class="card" style="background:#EFF6FF;border:1.5px solid #BFDBFE;padding:10px 12px;margin-bottom:10px;">
+                    <div class="row-between" style="margin-bottom:6px;gap:6px;flex-wrap:wrap;">
+                      <span class="fw-800" style="font-size:0.86rem;color:var(--blue);">
+                        🏷️ Aplicar Serviço nos Itens (Todos ou Específicos)
+                      </span>
+                      <div style="display:flex;gap:4px;">
+                        <button type="button" class="btn btn-outline btn-sm" id="trm-sel-all" style="min-height:26px;padding:0 8px;font-size:0.74rem;background:#fff;">Marcar todos</button>
+                        <button type="button" class="btn btn-outline btn-sm" id="trm-sel-none" style="min-height:26px;padding:0 8px;font-size:0.74rem;background:#fff;">Nenhum</button>
+                      </div>
+                    </div>
+                    <div style="display:flex;gap:6px;align-items:stretch;margin-bottom:6px;flex-wrap:wrap;">
+                      <input type="text" id="trm-batch-srv-inp" class="input" value="${escapeHtml(draft.batchServiceText || '')}" placeholder="Digite o serviço (ex: APARELHAMENTO 3 LADOS)" style="flex:1;min-width:190px;min-height:38px;padding:6px 10px;background:#fff;" />
+                      <button type="button" class="btn btn-soft-blue btn-sm" id="trm-batch-save-tag" style="min-height:38px;white-space:nowrap;">+ Salvar tag</button>
+                    </div>
+                    ${batchTags.length > 0 ? `
+                      <div class="chip-row" style="margin-bottom:8px;">
+                        ${batchTags.map(({ label }) => `
+                          <button type="button" class="chip trm-batch-tag-chip ${(draft.batchServiceText || '') === label ? 'active' : ''}" data-srv="${escapeHtml(label)}" style="min-height:28px;padding:2px 9px;font-size:0.75rem;">
+                            ${escapeHtml(label)}
+                          </button>
+                        `).join('')}
+                      </div>
+                    ` : ''}
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                      <button type="button" class="btn btn-primary btn-sm" id="trm-apply-srv-all" style="flex:1;min-width:150px;">
+                        ⚡ Aplicar em TODOS (${draft.draftItems.length})
+                      </button>
+                      <button type="button" class="btn btn-success btn-sm" id="trm-apply-srv-sel" style="flex:1;min-width:170px;" ${selCount === 0 ? 'disabled' : ''}>
+                        ✅ Aplicar nos Selecionados (${selCount})
+                      </button>
+                      <button type="button" class="btn btn-outline btn-sm" id="trm-clear-srv-sel" style="background:#fff;color:var(--red);border-color:#FCA5A5;">
+                        Limpar serviço
+                      </button>
+                    </div>
+                  </div>
+                `;
+              })() : ''}
+
               <div id="trm-items-list" class="stack" style="gap:8px;margin-bottom:14px;">
                 ${draft.draftItems.length === 0 ? `
                   <div class="empty-state" style="padding:14px;">
                     Nenhum produto adicionado na lista ainda.<br/>
                     <span style="font-size:0.82rem;">Preencha acima (ou escolha em <strong>🪑 Móveis</strong>) e toque em <strong>➕ ADICIONAR PRODUTO À LISTA</strong>.</span>
                   </div>
-                ` : draft.draftItems.map((it, idx) => `
-                  <div class="card" style="padding:10px 12px;border:1.5px solid ${draft.editingItemIdx === idx ? 'var(--blue)' : 'var(--border)'};background:${draft.editingItemIdx === idx ? '#EFF6FF' : '#fff'};">
+                ` : draft.draftItems.map((it, idx) => {
+                  const isChecked = Array.isArray(draft.selectedItemIds) && draft.selectedItemIds.includes(it.id);
+                  return `
+                  <div class="card" style="padding:10px 12px;border:1.5px solid ${draft.editingItemIdx === idx ? 'var(--blue)' : isChecked ? '#60A5FA' : 'var(--border)'};background:${draft.editingItemIdx === idx ? '#EFF6FF' : isChecked ? '#F0F9FF' : '#fff'};">
                     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                      <input type="checkbox" class="trm-item-check" data-id="${escapeHtml(it.id)}" ${isChecked ? 'checked' : ''} title="Selecionar este item para aplicar serviço" style="width:18px;height:18px;flex-shrink:0;cursor:pointer;accent-color:var(--blue);" />
                       <span class="fw-800" style="min-width:24px;height:24px;border-radius:999px;background:var(--surface-alt);display:inline-flex;align-items:center;justify-content:center;font-size:0.78rem;color:var(--text-muted);">${idx + 1}</span>
                       ${it.foto ? `<img src="${it.foto}" alt="" style="width:44px;height:44px;object-fit:cover;border-radius:8px;border:1px solid var(--border);flex-shrink:0;" />` : ''}
                       <div style="flex:1;min-width:160px;">
@@ -1598,7 +1649,7 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                       </div>
                     </div>
                   </div>
-                `).join('')}
+                `; }).join('')}
               </div>
 
               <div class="field">
@@ -1631,6 +1682,8 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
             if (bUn) draft.builder.unidade = bUn.value;
             if (bSrv) draft.builder.servico = bSrv.value;
             if (bObs) draft.builder.observacao = bObs.value;
+            const batchSrv = document.getElementById('trm-batch-srv-inp');
+            if (batchSrv) draft.batchServiceText = batchSrv.value;
           };
 
           const pushBuilderToList = () => {
@@ -2014,6 +2067,120 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
             syncInputsToDraft();
             draft.editingItemIdx = null;
             draft.builder = createEmptyItem();
+            drawForm();
+          });
+
+          // Aplicar serviço em lote (Todos ou Selecionados)
+          const batchSrvInp = document.getElementById('trm-batch-srv-inp');
+          batchSrvInp?.addEventListener('input', (e) => {
+            draft.batchServiceText = e.target.value;
+          });
+
+          bodyEl.querySelectorAll('.trm-batch-tag-chip').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              syncInputsToDraft();
+              draft.batchServiceText = btn.dataset.srv || '';
+              if (batchSrvInp) batchSrvInp.value = draft.batchServiceText;
+              bodyEl.querySelectorAll('.trm-batch-tag-chip').forEach((c) => {
+                c.classList.toggle('active', c.dataset.srv === draft.batchServiceText);
+              });
+            });
+          });
+
+          document.getElementById('trm-batch-save-tag')?.addEventListener('click', async () => {
+            syncInputsToDraft();
+            const val = String(draft.batchServiceText || '').trim();
+            if (!val) {
+              showToast('Digite o nome do serviço antes de salvar como tag.', 'warning');
+              batchSrvInp?.focus();
+              return;
+            }
+            const res = await onMutate('SAVE_CUSTOM_SERVICE_TAG', { tag: val });
+            if (res.ok) showToast(`🏷️ Tag "${val}" salva!`);
+            else showToast(res.error || 'Erro ao salvar tag', 'error');
+          });
+
+          document.getElementById('trm-sel-all')?.addEventListener('click', () => {
+            syncInputsToDraft();
+            draft.selectedItemIds = draft.draftItems.map((it) => it.id);
+            drawForm();
+          });
+
+          document.getElementById('trm-sel-none')?.addEventListener('click', () => {
+            syncInputsToDraft();
+            draft.selectedItemIds = [];
+            drawForm();
+          });
+
+          bodyEl.querySelectorAll('.trm-item-check').forEach((chk) => {
+            chk.addEventListener('change', () => {
+              const id = chk.dataset.id;
+              if (!Array.isArray(draft.selectedItemIds)) draft.selectedItemIds = [];
+              if (chk.checked) {
+                if (!draft.selectedItemIds.includes(id)) draft.selectedItemIds.push(id);
+              } else {
+                draft.selectedItemIds = draft.selectedItemIds.filter((x) => x !== id);
+              }
+              const selBtn = document.getElementById('trm-apply-srv-sel');
+              if (selBtn) {
+                selBtn.disabled = draft.selectedItemIds.length === 0;
+                selBtn.textContent = `✅ Aplicar nos Selecionados (${draft.selectedItemIds.length})`;
+              }
+              const card = chk.closest('.card');
+              if (card && !card.style.background.includes('EFF6FF')) {
+                card.style.background = chk.checked ? '#F0F9FF' : '#fff';
+                card.style.borderColor = chk.checked ? '#60A5FA' : 'var(--border)';
+              }
+            });
+          });
+
+          document.getElementById('trm-apply-srv-all')?.addEventListener('click', () => {
+            syncInputsToDraft();
+            const srv = String(draft.batchServiceText || '').trim();
+            if (!srv) {
+              showToast('Digite ou toque em uma tag de serviço primeiro.', 'warning');
+              batchSrvInp?.focus();
+              return;
+            }
+            draft.draftItems.forEach((it) => { it.servico = srv; });
+            showToast(`⚡ Serviço "${srv}" aplicado em todos os ${draft.draftItems.length} itens!`);
+            drawForm();
+          });
+
+          document.getElementById('trm-apply-srv-sel')?.addEventListener('click', () => {
+            syncInputsToDraft();
+            const srv = String(draft.batchServiceText || '').trim();
+            if (!srv) {
+              showToast('Digite ou toque em uma tag de serviço primeiro.', 'warning');
+              batchSrvInp?.focus();
+              return;
+            }
+            const selSet = new Set(draft.selectedItemIds || []);
+            if (selSet.size === 0) {
+              showToast('Marque pelo menos um item na lista abaixo.', 'warning');
+              return;
+            }
+            let count = 0;
+            draft.draftItems.forEach((it) => {
+              if (selSet.has(it.id)) {
+                it.servico = srv;
+                count += 1;
+              }
+            });
+            showToast(`✅ Serviço "${srv}" aplicado em ${count} item(ns) selecionado(s)!`);
+            drawForm();
+          });
+
+          document.getElementById('trm-clear-srv-sel')?.addEventListener('click', () => {
+            syncInputsToDraft();
+            const selSet = new Set(draft.selectedItemIds || []);
+            const targets = selSet.size > 0
+              ? draft.draftItems.filter((it) => selSet.has(it.id))
+              : draft.draftItems;
+            targets.forEach((it) => { it.servico = ''; });
+            showToast(selSet.size > 0
+              ? `Serviço removido de ${targets.length} item(ns) selecionado(s).`
+              : 'Serviço removido de todos os itens.');
             drawForm();
           });
 
