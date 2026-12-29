@@ -525,22 +525,42 @@ export function renderSectorProductionView({ db, user, sector, navigate, onMutat
             .filter((o) => o.termo && o.orderStatus !== 'PRONTO' && o.itensProgresso.some((it) => it.setor === sector && it.itemStatus !== 'PRONTO'));
           if (pendingTerms.length === 0) return '';
           return `
-            <div class="card" style="margin-bottom:14px;border-color:#93C5FD;background:#F8FAFF;">
-              <div class="fw-800" style="font-size:0.9rem;color:var(--blue);margin-bottom:8px;">
-                📝 TERMOS / PEDIDOS PARA PRODUZIR (${pendingTerms.length})
+            <div class="card" id="term-batch-card" style="margin-bottom:14px;border-color:#93C5FD;background:#F8FAFF;">
+              <div class="row-between" style="margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+                <div class="fw-800" style="font-size:0.9rem;color:var(--blue);">
+                  📝 TERMOS / PEDIDOS PARA PRODUZIR (${pendingTerms.length})
+                </div>
+                ${canProduce ? `
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                    <button type="button" class="btn btn-outline btn-sm" id="btn-term-select-all">☑️ Selecionar Todos</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="btn-term-launch-selected" disabled style="opacity:0.55;">
+                      🚀 Lançar Selecionados (0)
+                    </button>
+                  </div>
+                ` : ''}
               </div>
               <div class="stack" style="gap:8px;">
                 ${pendingTerms.map((o) => {
                   const setorItens = o.itensProgresso.filter((it) => it.itemStatus !== 'PRONTO');
                   return `
                     <div style="background:var(--surface);border:1px solid ${o.atrasado ? '#FCA5A5' : 'var(--border)'};border-radius:10px;padding:10px;">
-                      <div class="row-between" style="margin-bottom:6px;gap:6px;flex-wrap:wrap;">
+                      <div class="row-between" style="margin-bottom:8px;gap:6px;flex-wrap:wrap;">
                         <div class="fw-800" style="font-size:0.92rem;">
                           Pedido #${escapeHtml(o.numeroPedido)} — ${escapeHtml(o.cliente || '')}
                         </div>
-                        <span class="status-pill ${o.atrasado ? 'status-red' : 'status-orange'}">
-                          ${o.atrasado ? '🔴 ATRASADO • ' : ''}Prazo ${formatDateBR(o.prazo)}
-                        </span>
+                        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                          ${canProduce && setorItens.length > 1 ? `
+                            <button type="button" class="btn btn-outline btn-sm btn-order-select-all" data-pedido="${escapeHtml(o.numeroPedido)}" style="min-height:28px;padding:2px 8px;font-size:0.74rem;">
+                              ☑️ Todos (${setorItens.length})
+                            </button>
+                            <button type="button" class="btn btn-primary btn-sm btn-order-launch-all" data-pedido="${escapeHtml(o.numeroPedido)}" style="min-height:28px;padding:2px 10px;font-size:0.74rem;">
+                              🚀 Lançar Todos
+                            </button>
+                          ` : ''}
+                          <span class="status-pill ${o.atrasado ? 'status-red' : 'status-orange'}">
+                            ${o.atrasado ? '🔴 ATRASADO • ' : ''}Prazo ${formatDateBR(o.prazo)}
+                          </span>
+                        </div>
                       </div>
                       <div class="stack" style="gap:8px;">
                         ${setorItens.map((it) => {
@@ -549,13 +569,30 @@ export function renderSectorProductionView({ db, user, sector, navigate, onMutat
                           const otherSector = it.setor !== sector;
                           const otherLabel = it.setor === SECTORS.PRE_MOLDADOS ? '🧱 Pré-Moldados' : '🪵 Marcenaria';
                           const thisLabel = sector === SECTORS.PRE_MOLDADOS ? 'Pré-Moldados' : 'Marcenaria';
+                          const launchQty = it.qtdRestante || it.quantidade || 1;
                           return `
-                          <div style="padding:8px;background:var(--surface-alt);border-radius:8px;font-size:0.84rem;font-weight:700;${otherSector ? 'border:1px dashed #F59E0B;' : ''}">
+                          <div class="term-batch-item-box" style="padding:8px;background:var(--surface-alt);border-radius:8px;font-size:0.84rem;font-weight:700;${otherSector ? 'border:1px dashed #F59E0B;' : ''}">
                             <div class="row-between" style="gap:8px;flex-wrap:wrap;align-items:flex-start;">
                               <div style="display:flex;gap:8px;align-items:flex-start;flex:1;min-width:180px;">
+                                ${canProduce ? `
+                                  <input type="checkbox" class="term-batch-chk"
+                                    aria-label="Selecionar ${escapeHtml(it.nomeProduto)}"
+                                    data-termo="${escapeHtml(o.termo.id)}"
+                                    data-item="${escapeHtml(it.id)}"
+                                    data-pedido="${escapeHtml(o.numeroPedido)}"
+                                    data-cliente="${escapeHtml(o.cliente || '')}"
+                                    data-prod="${escapeHtml(it.produtoId || '')}"
+                                    data-nome="${escapeHtml(it.nomeProduto)}"
+                                    data-qty="${launchQty}"
+                                    data-un="${escapeHtml(it.unidade || 'UN')}"
+                                    data-setor="${escapeHtml(it.setor || sector)}"
+                                    data-foto="${escapeHtml(it.foto || '')}"
+                                    data-mids="${escapeHtml((it.marceneiroIds || []).join(','))}"
+                                    style="width:22px;height:22px;margin-top:2px;cursor:pointer;accent-color:var(--blue);flex-shrink:0;" />
+                                ` : ''}
                                 ${it.foto ? `<img src="${it.foto}" alt="" style="width:52px;height:52px;object-fit:cover;border-radius:8px;border:1px solid var(--border);flex-shrink:0;" />` : ''}
                                 <div>
-                                  <div>${escapeHtml(it.nomeProduto)} — <strong>${formatNumber(it.qtdRestante || it.quantidade)} ${escapeHtml(it.unidade)}</strong> restante(s)</div>
+                                  <div>${escapeHtml(it.nomeProduto)} — <strong>${formatNumber(launchQty)} ${escapeHtml(it.unidade)}</strong> restante(s)</div>
                                   ${otherSector ? `<div style="font-size:0.75rem;color:var(--amber);margin-top:2px;">⚠️ Item cadastrado em: <strong>${otherLabel}</strong></div>` : ''}
                                   ${it.servico && it.servico !== 'Sem serviço' ? `<div class="text-muted" style="font-size:0.76rem;margin-top:2px;">🔧 ${escapeHtml(it.servico)}</div>` : ''}
                                   ${it.observacao ? `<div class="text-muted" style="font-size:0.76rem;">📝 ${escapeHtml(it.observacao)}</div>` : ''}
@@ -599,7 +636,7 @@ export function renderSectorProductionView({ db, user, sector, navigate, onMutat
                                   <button type="button" class="btn btn-primary btn-sm btn-launch-term-item"
                                     data-prod="${escapeHtml(it.produtoId)}"
                                     data-pedido="${escapeHtml(o.numeroPedido)}"
-                                    data-qty="${it.qtdRestante || it.quantidade}"
+                                    data-qty="${launchQty}"
                                     data-mids="${escapeHtml((it.marceneiroIds || []).join(','))}">
                                     Lançar
                                   </button>
@@ -620,7 +657,7 @@ export function renderSectorProductionView({ db, user, sector, navigate, onMutat
                                   <button type="button" class="btn btn-primary btn-sm btn-launch-term-item"
                                     data-prod="${escapeHtml(it.produtoId)}"
                                     data-pedido="${escapeHtml(o.numeroPedido)}"
-                                    data-qty="${it.qtdRestante || it.quantidade}"
+                                    data-qty="${launchQty}"
                                     data-mids="${escapeHtml((it.marceneiroIds || []).join(','))}">
                                     Lançar
                                   </button>
@@ -657,6 +694,183 @@ export function renderSectorProductionView({ db, user, sector, navigate, onMutat
       document.getElementById('btn-new-unreg-prod')?.addEventListener('click', () => {
         openNewUnregisteredProductModal({ db, sector, onMutate });
       });
+      const getCheckboxItemPayload = (chk) => ({
+        termoId: chk.dataset.termo,
+        termoItemId: chk.dataset.item,
+        numeroPedido: chk.dataset.pedido,
+        cliente: chk.dataset.cliente,
+        produtoId: chk.dataset.prod || null,
+        nomeProduto: chk.dataset.nome,
+        quantidade: Number(chk.dataset.qty) || 1,
+        unidade: chk.dataset.un || 'UN',
+        setor: chk.dataset.setor || sector,
+        foto: chk.dataset.foto || '',
+        marceneiroIds: chk.dataset.mids ? chk.dataset.mids.split(',').filter(Boolean) : []
+      });
+
+      const syncBatchButtons = () => {
+        const chks = Array.from(document.querySelectorAll('.term-batch-chk'));
+        const checked = chks.filter((c) => c.checked);
+        const launchBtn = document.getElementById('btn-term-launch-selected');
+        const selAllBtn = document.getElementById('btn-term-select-all');
+        if (launchBtn) {
+          launchBtn.textContent = `🚀 Lançar Selecionados (${checked.length})`;
+          launchBtn.disabled = checked.length === 0;
+          launchBtn.style.opacity = checked.length === 0 ? '0.55' : '1';
+        }
+        if (selAllBtn && chks.length > 0) {
+          const allChecked = checked.length === chks.length;
+          selAllBtn.textContent = allChecked ? '☐ Desmarcar Todos' : '☑️ Selecionar Todos';
+        }
+      };
+
+      const openBatchLaunchModal = (itemsList) => {
+        if (!itemsList || itemsList.length === 0) {
+          showToast('Selecione pelo menos um item para lançar.', 'warning');
+          return;
+        }
+        const marcList = isMarcenaria ? getMarceneirosList(db) : [];
+        let batchMarcIds = [];
+
+        openModal({
+          title: `🚀 Lançar ${itemsList.length} Item(ns) de Uma Vez`,
+          bodyHtml: `
+            <form id="term-batch-launch-form">
+              <p class="text-muted" style="margin-top:0;font-size:0.84rem;font-weight:600;">
+                Confira as quantidades e clique em confirmar para lançar todos os itens selecionados na produção:
+              </p>
+
+              <div class="stack" style="gap:8px;max-height:40vh;overflow-y:auto;margin-bottom:12px;">
+                ${itemsList.map((it, idx) => `
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:var(--surface-alt);border:1px solid var(--border);border-radius:10px;">
+                    <div style="flex:1;min-width:0;">
+                      <div class="fw-800" style="font-size:0.9rem;">${escapeHtml(it.nomeProduto)}</div>
+                      <div class="text-muted" style="font-size:0.76rem;font-weight:700;">
+                        Pedido #${escapeHtml(it.numeroPedido)}${it.cliente ? ` — ${escapeHtml(it.cliente)}` : ''} • ${escapeHtml(it.unidade)}
+                      </div>
+                    </div>
+                    <input type="number" min="0.01" step="any" class="input tbl-qty-inp" data-idx="${idx}" value="${it.quantidade}" style="width:82px;min-height:40px;text-align:center;font-weight:800;" required />
+                  </div>
+                `).join('')}
+              </div>
+
+              ${isMarcenaria && marcList.length > 0 ? `
+                <div class="field" style="margin-bottom:14px;">
+                  <label>Marceneiro(s) (opcional — aplica para todos os selecionados)</label>
+                  <div class="chip-row" id="tbl-marc-chips">
+                    ${marcList.map((m) => `
+                      <button type="button" class="chip tbl-marc-chip" data-mid="${m.id}" style="min-height:36px;padding:6px 12px;font-size:0.82rem;">
+                        🪚 ${escapeHtml(m.nome)}
+                      </button>
+                    `).join('')}
+                  </div>
+                </div>
+              ` : ''}
+
+              <button type="submit" class="btn btn-success btn-block btn-lg">
+                💾 LANÇAR TODOS (${itemsList.length})
+              </button>
+            </form>
+          `,
+          onMount: () => {
+            document.querySelectorAll('.tbl-marc-chip').forEach((chip) => {
+              chip.addEventListener('click', () => {
+                const mid = chip.dataset.mid;
+                if (batchMarcIds.includes(mid)) {
+                  batchMarcIds = batchMarcIds.filter((id) => id !== mid);
+                  chip.classList.remove('active');
+                  chip.textContent = chip.textContent.replace(/^✓\s*/, '');
+                } else {
+                  batchMarcIds.push(mid);
+                  chip.classList.add('active');
+                  if (!chip.textContent.trim().startsWith('✓')) {
+                    chip.textContent = `✓ ${chip.textContent.trim()}`;
+                  }
+                }
+              });
+            });
+
+            document.getElementById('term-batch-launch-form')?.addEventListener('submit', async (e) => {
+              e.preventDefault();
+              const qtyInputs = Array.from(document.querySelectorAll('.tbl-qty-inp'));
+              const payloadItens = itemsList.map((it, idx) => {
+                const qty = Number(qtyInputs[idx]?.value);
+                return {
+                  termoId: it.termoId,
+                  termoItemId: it.termoItemId,
+                  produtoId: it.produtoId || null,
+                  nomeProduto: it.nomeProduto,
+                  quantidade: qty,
+                  unidade: it.unidade,
+                  setor: sector,
+                  foto: it.foto || '',
+                  tipoDestino: 'PEDIDO',
+                  numeroPedido: it.numeroPedido,
+                  marceneiroIds: batchMarcIds.length > 0 ? batchMarcIds : it.marceneiroIds
+                };
+              }).filter((x) => Number.isFinite(x.quantidade) && x.quantidade > 0);
+
+              if (payloadItens.length === 0) {
+                showToast('Informe quantidades válidas.', 'warning');
+                return;
+              }
+
+              const res = await onMutate('SAVE_PRODUCTION_BATCH', {
+                setor: sector,
+                origem: 'termo_lote',
+                marceneiroIds: batchMarcIds,
+                itens: payloadItens
+              });
+
+              if (res.ok) {
+                closeModal();
+                showToast(`✅ ${res.createdCount || payloadItens.length} item(ns) lançado(s) de uma vez!`);
+              } else {
+                showToast(res.error || 'Erro ao lançar em lote', 'error');
+              }
+            });
+          }
+        });
+      };
+
+      document.querySelectorAll('.term-batch-chk').forEach((chk) => {
+        chk.addEventListener('change', syncBatchButtons);
+      });
+
+      document.getElementById('btn-term-select-all')?.addEventListener('click', () => {
+        const chks = Array.from(document.querySelectorAll('.term-batch-chk'));
+        if (chks.length === 0) return;
+        const allChecked = chks.every((c) => c.checked);
+        chks.forEach((c) => { c.checked = !allChecked; });
+        syncBatchButtons();
+      });
+
+      document.getElementById('btn-term-launch-selected')?.addEventListener('click', () => {
+        const selected = Array.from(document.querySelectorAll('.term-batch-chk:checked')).map(getCheckboxItemPayload);
+        openBatchLaunchModal(selected);
+      });
+
+      document.querySelectorAll('.btn-order-select-all').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const ped = btn.dataset.pedido;
+          const chks = Array.from(document.querySelectorAll('.term-batch-chk')).filter((c) => c.dataset.pedido === ped);
+          if (chks.length === 0) return;
+          const allChecked = chks.every((c) => c.checked);
+          chks.forEach((c) => { c.checked = !allChecked; });
+          syncBatchButtons();
+        });
+      });
+
+      document.querySelectorAll('.btn-order-launch-all').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const ped = btn.dataset.pedido;
+          const chks = Array.from(document.querySelectorAll('.term-batch-chk')).filter((c) => c.dataset.pedido === ped);
+          chks.forEach((c) => { c.checked = true; });
+          syncBatchButtons();
+          openBatchLaunchModal(chks.map(getCheckboxItemPayload));
+        });
+      });
+
       document.querySelectorAll('.btn-move-term-sector').forEach((btn) => {
         btn.addEventListener('click', async () => {
           const targetSector = btn.dataset.targetSector;

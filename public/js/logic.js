@@ -539,6 +539,7 @@ export function canUserExecuteSyncOp(user, opType) {
       return false;
 
     case 'SAVE_PRODUCTION':
+    case 'SAVE_PRODUCTION_BATCH':
     case 'SAVE_UNREGISTERED_PRODUCTION':
       return p === ROLES.PRODUCAO;
 
@@ -1741,6 +1742,147 @@ export function applySyncOp(db, op) {
       break;
     }
 
+    case 'SAVE_PRODUCTION_BATCH': {
+      const rawItems = Array.isArray(p.itens) ? p.itens : [];
+      if (rawItems.length === 0) {
+        return { ok: false, error: 'Selecione pelo menos um item para lançar.' };
+      }
+
+      const created = [];
+      const dt = p.data || getLocalDateStr();
+      const hr = p.hora || getLocalTimeStr();
+      const nowIso = op.createdAt || new Date().toISOString();
+
+      for (const item of rawItems) {
+        const qty = Number(item?.quantidade);
+        if (!Number.isFinite(qty) || qty <= 0) continue;
+
+        const tipoDestino = item.tipoDestino === 'ESTOQUE' ? 'ESTOQUE' : 'PEDIDO';
+        const numeroPedido = tipoDestino === 'PEDIDO'
+          ? String(item.numeroPedido || p.numeroPedido || '').trim()
+          : null;
+        if (tipoDestino === 'PEDIDO' && !numeroPedido) {
+          return { ok: false, error: 'Informe o número do pedido.' };
+        }
+
+        const produto = item.produtoId ? prodMap.get(item.produtoId) : null;
+        const itemMarcIds = Array.isArray(item.marceneiroIds) && item.marceneiroIds.length > 0
+          ? item.marceneiroIds
+          : p.marceneiroIds;
+        const marcFields = resolveMarceneirosFields(db, itemMarcIds);
+
+        let record;
+        if (produto) {
+          const setorItem = (item.setor === SECTORS.PRE_MOLDADOS || item.setor === SECTORS.MARCENARIA)
+            ? item.setor
+            : produto.setor;
+          record = {
+            id: item.id || generateId('prod_reg'),
+            produtoId: produto.id,
+            setor: setorItem,
+            quantidade: qty,
+            quantidadeQuebrada: 0,
+            quantidadeAproveitavel: qty,
+            quantidadeConferida: null,
+            tipoDestino,
+            numeroPedido,
+            marceneiroIds: marcFields.marceneiroIds,
+            marceneirosNomes: marcFields.marceneirosNomes,
+            data: dt,
+            hora: hr,
+            usuarioId: actorId,
+            criadoPorId: actorId,
+            status: PROD_STATUS.PRODUZIDO,
+            origem: p.origem || 'termo_lote',
+            criadoEm: nowIso
+          };
+          db.producoes.unshift(record);
+          addAuditLog(db, 'producao', record.id, 'CRIAR', actorId, actorName, null, {
+            produto: produto.nome,
+            quantidade: qty,
+            tipoDestino,
+            numeroPedido,
+            loteTermo: true
+          });
+        } else {
+          const nome = String(item.nome || item.nomeProduto || '').trim();
+          if (!nome) continue;
+          const setorItem = (item.setor === SECTORS.PRE_MOLDADOS || item.setor === SECTORS.MARCENARIA)
+            ? item.setor
+            : (p.setor || SECTORS.MARCENARIA);
+          const unidadeItem = String(item.unidade || 'UN').trim();
+          record = {
+            id: item.id || generateId('prod_reg'),
+            produtoId: null,
+            produtoNaoCadastrado: true,
+            produtoTemp: {
+              nome,
+              setor: setorItem,
+              unidade: unidadeItem,
+              foto: String(item.foto || '').trim()
+            },
+            setor: setorItem,
+            quantidade: qty,
+            quantidadeQuebrada: 0,
+            quantidadeAproveitavel: qty,
+            quantidadeConferida: null,
+            tipoDestino,
+            numeroPedido,
+            marceneiroIds: marcFields.marceneiroIds,
+            marceneirosNomes: marcFields.marceneirosNomes,
+            data: dt,
+            hora: hr,
+            usuarioId: actorId,
+            criadoPorId: actorId,
+            status: PROD_STATUS.PRODUZIDO,
+            origem: p.origem || 'termo_lote',
+            criadoEm: nowIso
+          };
+          db.producoes.unshift(record);
+          addAuditLog(db, 'producao', record.id, 'CRIAR_NAO_CADASTRADO', actorId, actorName, null, {
+            produto: nome,
+            quantidade: qty,
+            tipoDestino,
+            numeroPedido,
+            produtoNaoCadastrado: true,
+            loteTermo: true
+          });
+        }
+
+        if (item.termoId && item.termoItemId && Array.isArray(db.termosProducao)) {
+          const termo = db.termosProducao.find((t) => t.id === item.termoId);
+          const tItem = termo?.itens?.find((ti) => ti.id === item.termoItemId);
+          if (tItem) {
+            if (!tItem.manualStatus || tItem.manualStatus === 'AGUARDANDO') {
+              tItem.manualStatus = 'PRODUZINDO';
+            }
+            if (marcFields.marceneiroIds.length > 0 && (!tItem.marceneiroIds || tItem.marceneiroIds.length === 0)) {
+              tItem.marceneiroIds = marcFields.marceneiroIds;
+              tItem.marceneirosNomes = marcFields.marceneirosNomes;
+            }
+          }
+        }
+
+        created.push(record);
+      }
+
+      if (created.length === 0) {
+        return { ok: false, error: 'Nenhum item válido para lançar.' };
+      }
+
+      addNotification(
+        db,
+        'NOVA_PRODUCAO',
+        '🔔 Lançamento em lote registrado',
+        `${created.length} item(ns) lançado(s) para produção (${SECTOR_SHORT[created[0].setor] || ''})`,
+        created[0].id
+      );
+
+      result.records = created;
+      result.createdCount = created.length;
+      break;
+    }
+
     case 'SAVE_UNREGISTERED_PRODUCTION': {
       const nome = String(p.nome || '').trim();
       if (!nome) return { ok: false, error: 'Informe o nome do produto' };
@@ -1801,6 +1943,147 @@ export function applySyncOp(db, op) {
         record.id
       );
       result.record = record;
+      break;
+    }
+
+    case 'SAVE_PRODUCTION_BATCH': {
+      const rawItems = Array.isArray(p.itens) ? p.itens : [];
+      if (rawItems.length === 0) {
+        return { ok: false, error: 'Selecione pelo menos um item para lançar.' };
+      }
+
+      const created = [];
+      const dt = p.data || getLocalDateStr();
+      const hr = p.hora || getLocalTimeStr();
+      const nowIso = op.createdAt || new Date().toISOString();
+
+      for (const item of rawItems) {
+        const qty = Number(item?.quantidade);
+        if (!Number.isFinite(qty) || qty <= 0) continue;
+
+        const tipoDestino = item.tipoDestino === 'ESTOQUE' ? 'ESTOQUE' : 'PEDIDO';
+        const numeroPedido = tipoDestino === 'PEDIDO'
+          ? String(item.numeroPedido || p.numeroPedido || '').trim()
+          : null;
+        if (tipoDestino === 'PEDIDO' && !numeroPedido) {
+          return { ok: false, error: 'Informe o número do pedido.' };
+        }
+
+        const produto = item.produtoId ? prodMap.get(item.produtoId) : null;
+        const itemMarcIds = Array.isArray(item.marceneiroIds) && item.marceneiroIds.length > 0
+          ? item.marceneiroIds
+          : p.marceneiroIds;
+        const marcFields = resolveMarceneirosFields(db, itemMarcIds);
+
+        let record;
+        if (produto) {
+          const setorItem = (item.setor === SECTORS.PRE_MOLDADOS || item.setor === SECTORS.MARCENARIA)
+            ? item.setor
+            : produto.setor;
+          record = {
+            id: item.id || generateId('prod_reg'),
+            produtoId: produto.id,
+            setor: setorItem,
+            quantidade: qty,
+            quantidadeQuebrada: 0,
+            quantidadeAproveitavel: qty,
+            quantidadeConferida: null,
+            tipoDestino,
+            numeroPedido,
+            marceneiroIds: marcFields.marceneiroIds,
+            marceneirosNomes: marcFields.marceneirosNomes,
+            data: dt,
+            hora: hr,
+            usuarioId: actorId,
+            criadoPorId: actorId,
+            status: PROD_STATUS.PRODUZIDO,
+            origem: p.origem || 'termo_lote',
+            criadoEm: nowIso
+          };
+          db.producoes.unshift(record);
+          addAuditLog(db, 'producao', record.id, 'CRIAR', actorId, actorName, null, {
+            produto: produto.nome,
+            quantidade: qty,
+            tipoDestino,
+            numeroPedido,
+            loteTermo: true
+          });
+        } else {
+          const nome = String(item.nome || item.nomeProduto || '').trim();
+          if (!nome) continue;
+          const setorItem = (item.setor === SECTORS.PRE_MOLDADOS || item.setor === SECTORS.MARCENARIA)
+            ? item.setor
+            : (p.setor || SECTORS.MARCENARIA);
+          const unidadeItem = String(item.unidade || 'UN').trim();
+          record = {
+            id: item.id || generateId('prod_reg'),
+            produtoId: null,
+            produtoNaoCadastrado: true,
+            produtoTemp: {
+              nome,
+              setor: setorItem,
+              unidade: unidadeItem,
+              foto: String(item.foto || '').trim()
+            },
+            setor: setorItem,
+            quantidade: qty,
+            quantidadeQuebrada: 0,
+            quantidadeAproveitavel: qty,
+            quantidadeConferida: null,
+            tipoDestino,
+            numeroPedido,
+            marceneiroIds: marcFields.marceneiroIds,
+            marceneirosNomes: marcFields.marceneirosNomes,
+            data: dt,
+            hora: hr,
+            usuarioId: actorId,
+            criadoPorId: actorId,
+            status: PROD_STATUS.PRODUZIDO,
+            origem: p.origem || 'termo_lote',
+            criadoEm: nowIso
+          };
+          db.producoes.unshift(record);
+          addAuditLog(db, 'producao', record.id, 'CRIAR_NAO_CADASTRADO', actorId, actorName, null, {
+            produto: nome,
+            quantidade: qty,
+            tipoDestino,
+            numeroPedido,
+            produtoNaoCadastrado: true,
+            loteTermo: true
+          });
+        }
+
+        if (item.termoId && item.termoItemId && Array.isArray(db.termosProducao)) {
+          const termo = db.termosProducao.find((t) => t.id === item.termoId);
+          const tItem = termo?.itens?.find((ti) => ti.id === item.termoItemId);
+          if (tItem) {
+            if (!tItem.manualStatus || tItem.manualStatus === 'AGUARDANDO') {
+              tItem.manualStatus = 'PRODUZINDO';
+            }
+            if (marcFields.marceneiroIds.length > 0 && (!tItem.marceneiroIds || tItem.marceneiroIds.length === 0)) {
+              tItem.marceneiroIds = marcFields.marceneiroIds;
+              tItem.marceneirosNomes = marcFields.marceneirosNomes;
+            }
+          }
+        }
+
+        created.push(record);
+      }
+
+      if (created.length === 0) {
+        return { ok: false, error: 'Nenhum item válido para lançar.' };
+      }
+
+      addNotification(
+        db,
+        'NOVA_PRODUCAO',
+        '🔔 Lançamento em lote registrado',
+        `${created.length} item(ns) lançado(s) para produção (${SECTOR_SHORT[created[0].setor] || ''})`,
+        created[0].id
+      );
+
+      result.records = created;
+      result.createdCount = created.length;
       break;
     }
 

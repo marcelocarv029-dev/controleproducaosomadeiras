@@ -1749,3 +1749,58 @@ test('Administrador pode excluir qualquer Pedido definitivamente (DELETE_ORDER)'
   assert.equal(computeOrdersSummary(db).some((o) => o.numeroPedido === '99999'), false);
   assert.ok(db.historicoAlteracoes.some((a) => a.acao === 'EXCLUIR_PEDIDO' && a.entidadeId === '99999'));
 });
+
+test('Lançamento em lote de itens do Termo (SAVE_PRODUCTION_BATCH)', () => {
+  const db = createTestDatabase();
+  db.usuarios.push({ id: 'usr_mar_b', nome: 'Carlos Marceneiro', usuario: 'carlosm', perfil: ROLES.PRODUCAO, setor: SECTORS.MARCENARIA, ativo: true });
+  const marUser = db.usuarios.find((u) => u.id === 'usr_mar');
+  assert.equal(canUserExecuteSyncOp(marUser, 'SAVE_PRODUCTION_BATCH'), true);
+
+  const trm = applySyncOp(db, {
+    opId: 'op_trm_batch',
+    type: 'SAVE_PRODUCTION_TERM',
+    actorId: 'usr_admin',
+    payload: {
+      cliente: 'DANILO ROZA',
+      numeroPedido: '1168433',
+      prazo: '2027-01-04',
+      itens: [
+        { produtoId: 'prd_porta080', nomeProduto: 'Porta 0,80 x 2,10', setor: SECTORS.MARCENARIA, quantidade: 2, unidade: 'UN' },
+        { produtoId: null, nomeProduto: 'CANCELA COM 1,60X2,0', setor: SECTORS.MARCENARIA, quantidade: 3, unidade: 'UN' }
+      ]
+    }
+  });
+  assert.equal(trm.ok, true);
+
+  const batchRes = applySyncOp(db, {
+    opId: 'op_batch_1',
+    type: 'SAVE_PRODUCTION_BATCH',
+    actorId: marUser.id,
+    actorName: marUser.nome,
+    payload: {
+      setor: SECTORS.MARCENARIA,
+      origem: 'termo_lote',
+      marceneiroIds: ['usr_mar_b'],
+      itens: trm.termo.itens.map((it) => ({
+        termoId: trm.termo.id,
+        termoItemId: it.id,
+        produtoId: it.produtoId,
+        nomeProduto: it.nomeProduto,
+        quantidade: it.quantidade,
+        unidade: it.unidade,
+        setor: SECTORS.MARCENARIA,
+        tipoDestino: 'PEDIDO',
+        numeroPedido: '1168433'
+      }))
+    }
+  });
+
+  assert.equal(batchRes.ok, true);
+  assert.equal(batchRes.createdCount, 2);
+  const createdForPed = db.producoes.filter((r) => r.numeroPedido === '1168433');
+  assert.equal(createdForPed.length, 2);
+  assert.equal(createdForPed.some((r) => r.produtoId === 'prd_porta080' && r.quantidade === 2), true);
+  assert.equal(createdForPed.some((r) => r.produtoNaoCadastrado === true && r.produtoTemp?.nome === 'CANCELA COM 1,60X2,0' && r.quantidade === 3), true);
+  assert.ok(trm.termo.itens.every((it) => it.manualStatus === 'PRODUZINDO'));
+  assert.ok(trm.termo.itens.every((it) => it.marceneirosNomes.includes('Carlos Marceneiro')));
+});
