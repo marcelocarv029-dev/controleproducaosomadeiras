@@ -7,7 +7,9 @@ import {
   sanitizeUserForClient,
   sanitizeStateForClient,
   mergeUserSecretsOnRestore,
-  canUserExecuteSyncOp
+  canUserExecuteSyncOp,
+  buildPublicTermPayload,
+  applyPublicTermSignature
 } from '../../public/js/logic.js';
 
 export {
@@ -15,7 +17,9 @@ export {
   sanitizeUserForClient,
   sanitizeStateForClient,
   mergeUserSecretsOnRestore,
-  canUserExecuteSyncOp
+  canUserExecuteSyncOp,
+  buildPublicTermPayload,
+  applyPublicTermSignature
 };
 
 const STATE_ID = 'main';
@@ -370,6 +374,48 @@ export async function syncOpsWithSupabase(ops, fetchImpl = globalThis.fetch, env
       const saved = await saveSupabaseState(state, version, fetchImpl, env);
       await mirrorNormalizedTables(saved.state, deletedInfo, fetchImpl, env);
       return { ok: true, results, state: saved.state };
+    } catch (err) {
+      if (err.code === 'CONFLICT' && attempt < maxAttempts) {
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+export async function signPublicTermWithSupabase(payload, fetchImpl = globalThis.fetch, env = process.env) {
+  const token = String(payload?.token || '').trim();
+  const nomeAssinante = String(payload?.nomeAssinante || '').trim();
+  const rawImg = String(payload?.imagemDataUrl || payload?.imagemUrl || '').trim();
+  if (!token) return { ok: false, status: 400, error: 'Token do termo não informado.' };
+  if (nomeAssinante.length < 2) return { ok: false, status: 400, error: 'Informe seu nome completo para assinar.' };
+  if (!rawImg.startsWith('data:image/') && !rawImg.startsWith('https://') && !rawImg.startsWith('http://')) {
+    return { ok: false, status: 400, error: 'Desenhe sua assinatura no quadro antes de confirmar.' };
+  }
+
+  let finalImgUrl = rawImg;
+  if (rawImg.startsWith('data:image/')) {
+    const uploaded = await uploadPhotoToSupabaseStorage(rawImg, 'assinatura', fetchImpl, env);
+    finalImgUrl = uploaded?.url || rawImg;
+  }
+
+  const maxAttempts = 4;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const { state, version } = await loadSupabaseState(fetchImpl, env);
+    const r = applyPublicTermSignature(state, {
+      token,
+      nomeAssinante,
+      imagemUrl: finalImgUrl,
+      ip: payload?.ip || '',
+      userAgent: payload?.userAgent || ''
+    });
+    if (!r.ok) {
+      return r;
+    }
+    try {
+      const saved = await saveSupabaseState(state, version, fetchImpl, env);
+      const updatedTermo = (saved.state?.termosProducao || []).find((t) => t.id === r.termo.id) || r.termo;
+      return { ok: true, termo: updatedTermo };
     } catch (err) {
       if (err.code === 'CONFLICT' && attempt < maxAttempts) {
         continue;

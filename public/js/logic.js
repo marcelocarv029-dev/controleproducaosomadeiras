@@ -1,8 +1,13 @@
 import {
   generateId,
+  generateSecureToken,
   getLocalDateStr,
   getLocalTimeStr,
+  formatDateBR,
   formatShortDateBR,
+  formatNumber,
+  escapeHtml,
+  sha256Hex,
   addDays,
   getMonthBounds,
   normalizeText,
@@ -571,6 +576,8 @@ export function canUserExecuteSyncOp(user, opType) {
 
     case 'SAVE_PRODUCTION_TERM':
     case 'CANCEL_PRODUCTION_TERM':
+    case 'ENSURE_TERM_SIGNATURE_TOKEN':
+    case 'RESET_TERM_SIGNATURE':
     case 'SAVE_CUSTOM_SERVICE_TAG':
     case 'REMOVE_CUSTOM_SERVICE_TAG':
     case 'SAVE_FAVORITE_PRODUCT':
@@ -2886,14 +2893,41 @@ export function applySyncOp(db, op) {
           prazo: existing.prazo,
           itensCount: (existing.itens || []).length
         };
+        const obsClean = String(p.observacoes || '').trim();
+        const itemSignatureSnapshot = (arr) => JSON.stringify((arr || []).map((x) => ({
+          nomeProduto: x.nomeProduto,
+          setor: x.setor,
+          quantidade: Number(x.quantidade) || 0,
+          unidade: x.unidade || 'UN',
+          servico: x.servico || '',
+          observacao: x.observacao || ''
+        })));
+        const changedContract = (
+          existing.cliente !== cliente ||
+          existing.numeroPedido !== numeroPedido ||
+          existing.prazo !== prazo ||
+          String(existing.observacoes || '') !== obsClean ||
+          itemSignatureSnapshot(existing.itens) !== itemSignatureSnapshot(itens)
+        );
         existing.cliente = cliente;
         existing.numeroPedido = numeroPedido;
         existing.prazo = prazo;
         existing.telefone = String(p.telefone || '').trim();
-        existing.observacoes = String(p.observacoes || '').trim();
+        existing.observacoes = obsClean;
         existing.itens = itens;
         existing.atualizadoEm = nowIso;
         existing.atualizadoPorId = actorId;
+        existing.assinaturaToken = existing.assinaturaToken || generateTermSignatureToken();
+        if (changedContract && existing.assinaturaCliente?.status === 'ASSINADO') {
+          existing.assinaturaCliente = {
+            status: 'PENDENTE',
+            invalidadaEm: nowIso,
+            motivoInvalidacao: 'Termo alterado após assinatura'
+          };
+          existing.assinaturaToken = generateTermSignatureToken();
+        } else if (!existing.assinaturaCliente) {
+          existing.assinaturaCliente = { status: 'PENDENTE' };
+        }
         addAuditLog(db, 'termo', existing.id, 'EDITAR_TERMO', actorId, actorName, anterior, {
           cliente,
           numeroPedido,
@@ -2910,6 +2944,8 @@ export function applySyncOp(db, op) {
           telefone: String(p.telefone || '').trim(),
           observacoes: String(p.observacoes || '').trim(),
           status: 'ABERTO',
+          assinaturaToken: p.assinaturaToken || generateTermSignatureToken(),
+          assinaturaCliente: { status: 'PENDENTE' },
           itens,
           vendedorId: actorId,
           vendedorNome: actorName,
@@ -2934,6 +2970,42 @@ export function applySyncOp(db, op) {
         );
         result.termo = novoTermo;
       }
+      break;
+    }
+
+    case 'ENSURE_TERM_SIGNATURE_TOKEN': {
+      db.termosProducao = db.termosProducao || [];
+      const termo = db.termosProducao.find((t) => t.id === p.termoId);
+      if (!termo) return { ok: false, error: 'Termo de produção não encontrado.' };
+      if (!termo.assinaturaToken) {
+        termo.assinaturaToken = p.assinaturaToken || generateTermSignatureToken();
+      }
+      if (!termo.assinaturaCliente) {
+        termo.assinaturaCliente = { status: 'PENDENTE' };
+      }
+      termo.atualizadoEm = new Date().toISOString();
+      result.termo = termo;
+      break;
+    }
+
+    case 'RESET_TERM_SIGNATURE': {
+      db.termosProducao = db.termosProducao || [];
+      const termo = db.termosProducao.find((t) => t.id === p.termoId);
+      if (!termo) return { ok: false, error: 'Termo de produção não encontrado.' };
+      if (termo.status === 'CANCELADO') {
+        return { ok: false, error: 'Termo cancelado não pode receber nova solicitação de assinatura.' };
+      }
+      const nowIso = new Date().toISOString();
+      const motivo = String(p.motivo || 'Solicitada nova assinatura').trim();
+      termo.assinaturaCliente = {
+        status: 'PENDENTE',
+        invalidadaEm: nowIso,
+        motivoInvalidacao: motivo
+      };
+      termo.assinaturaToken = generateTermSignatureToken();
+      termo.atualizadoEm = nowIso;
+      addAuditLog(db, 'termo', termo.id, 'REDEFINIR_ASSINATURA', actorId, actorName, null, { motivo });
+      result.termo = termo;
       break;
     }
 
@@ -3177,4 +3249,252 @@ export function applySyncOp(db, op) {
   db.updatedAt = new Date().toISOString();
 
   return result;
+}
+
+export function generateTermSignatureToken() {
+  return generateSecureToken(32);
+}
+
+export function computeTermIntegrityHash(termo) {
+  if (!termo) return '';
+  const canonical = {
+    id: String(termo.id || ''),
+    numeroPedido: String(termo.numeroPedido || '').trim(),
+    cliente: String(termo.cliente || '').trim(),
+    prazo: String(termo.prazo || '').trim(),
+    observacoes: String(termo.observacoes || '').trim(),
+    itens: (termo.itens || []).map((it) => ({
+      id: String(it.id || ''),
+      nomeProduto: String(it.nomeProduto || '').trim(),
+      setor: String(it.setor || ''),
+      quantidade: Number(it.quantidade) || 0,
+      unidade: String(it.unidade || 'UN').trim(),
+      servico: String(it.servico || '').trim(),
+      observacao: String(it.observacao || '').trim()
+    }))
+  };
+  return sha256Hex(JSON.stringify(canonical));
+}
+
+function formatSignatureTimestampBR(isoStr) {
+  if (!isoStr) return '';
+  try {
+    const dt = new Date(isoStr);
+    if (Number.isNaN(dt.getTime())) return String(isoStr);
+    return new Intl.DateTimeFormat('pt-BR', {
+      timeZone: 'America/Sao_Paulo',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    }).format(dt);
+  } catch {
+    return String(isoStr);
+  }
+}
+
+export function buildPublicTermPayload(termo) {
+  if (!termo) return null;
+  const sig = termo.assinaturaCliente || {};
+  return {
+    id: termo.id,
+    numeroPedido: termo.numeroPedido,
+    cliente: termo.cliente,
+    prazo: termo.prazo,
+    telefone: termo.telefone || '',
+    observacoes: termo.observacoes || '',
+    status: termo.status || 'ABERTO',
+    vendedorNome: termo.vendedorNome || 'Vendedor',
+    data: termo.data || '',
+    hora: termo.hora || '',
+    itens: (termo.itens || []).map((it) => ({
+      id: it.id,
+      nomeProduto: it.nomeProduto,
+      setor: it.setor,
+      quantidade: it.quantidade,
+      unidade: it.unidade || 'UN',
+      servico: it.servico || '',
+      observacao: it.observacao || '',
+      foto: it.foto || '',
+      marceneirosNomes: Array.isArray(it.marceneirosNomes) ? it.marceneirosNomes : []
+    })),
+    assinaturaCliente: {
+      status: sig.status === 'ASSINADO' ? 'ASSINADO' : 'PENDENTE',
+      nomeAssinante: sig.nomeAssinante || '',
+      imagemUrl: sig.imagemUrl || '',
+      assinadoEm: sig.assinadoEm || '',
+      hashDocumento: sig.hashDocumento || '',
+      invalidadaEm: sig.invalidadaEm || '',
+      motivoInvalidacao: sig.motivoInvalidacao || ''
+    }
+  };
+}
+
+export function applyPublicTermSignature(db, payload = {}) {
+  const token = String(payload.token || '').trim();
+  if (!token) {
+    return { ok: false, status: 400, error: 'Token do termo não informado.' };
+  }
+  const termo = (db?.termosProducao || []).find((t) => t.assinaturaToken === token);
+  if (!termo) {
+    return { ok: false, status: 404, error: 'Termo de produção não encontrado ou link inválido.' };
+  }
+  if (termo.status === 'CANCELADO') {
+    return { ok: false, status: 400, error: 'Este Termo de Produção foi cancelado e não pode mais ser assinado.' };
+  }
+  if (termo.assinaturaCliente?.status === 'ASSINADO') {
+    return { ok: false, status: 409, error: 'Este termo já foi assinado anteriormente.' };
+  }
+
+  const nomeAssinante = String(payload.nomeAssinante || '').trim();
+  if (nomeAssinante.length < 2) {
+    return { ok: false, status: 400, error: 'Informe seu nome completo para assinar.' };
+  }
+
+  const imagemUrl = String(payload.imagemUrl || '').trim();
+  const validImg = imagemUrl.startsWith('data:image/') || imagemUrl.startsWith('https://') || imagemUrl.startsWith('http://');
+  if (!validImg || imagemUrl.length < 30) {
+    return { ok: false, status: 400, error: 'Desenhe sua assinatura no quadro antes de confirmar.' };
+  }
+
+  const assinadoEm = new Date().toISOString();
+  const hashDocumento = computeTermIntegrityHash(termo);
+
+  termo.assinaturaCliente = {
+    status: 'ASSINADO',
+    nomeAssinante,
+    imagemUrl,
+    assinadoEm,
+    hashDocumento,
+    ip: String(payload.ip || '').slice(0, 64),
+    userAgent: String(payload.userAgent || '').slice(0, 180)
+  };
+  termo.atualizadoEm = assinadoEm;
+
+  addAuditLog(
+    db,
+    'termo',
+    termo.id,
+    'ASSINATURA_ELETRONICA',
+    'cliente_publico',
+    nomeAssinante,
+    { status: 'PENDENTE' },
+    { status: 'ASSINADO', hashDocumento }
+  );
+
+  addNotification(
+    db,
+    'TERMO_ASSINADO',
+    '✍️ Termo Assinado pelo Cliente',
+    `Pedido #${termo.numeroPedido} — ${termo.cliente} assinado por ${nomeAssinante}`,
+    termo.id
+  );
+
+  db.updatedAt = assinadoEm;
+  return { ok: true, termo };
+}
+
+export function renderTermDocumentHtml(termo, { copyNum = 1, totalCopies = 1, publicMode = false } = {}) {
+  const sig = termo?.assinaturaCliente || {};
+  const isSigned = sig.status === 'ASSINADO' && Boolean(sig.imagemUrl);
+  const signedDateStr = isSigned ? formatSignatureTimestampBR(sig.assinadoEm) : '';
+  const shortHash = sig.hashDocumento ? String(sig.hashDocumento).slice(0, 12).toUpperCase() : '';
+
+  return `
+    <div class="print-term-copy">
+      <div class="pt-header">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
+          <div>
+            <div class="pt-brand">SOMADEIRAS — PRÉ-MOLDADOS &amp; MARCENARIA</div>
+            <div class="pt-title">
+              TERMO DE PRODUÇÃO • PEDIDO #${escapeHtml(termo.numeroPedido)}
+              ${totalCopies > 1 ? `<span class="pt-via">(${copyNum}ª VIA)</span>` : ''}
+            </div>
+          </div>
+          <div class="pt-meta">
+            <div>Emissão: ${formatDateBR(termo.data || getLocalDateStr())} ${escapeHtml(termo.hora || getLocalTimeStr())}</div>
+            <div>Vendedor: ${escapeHtml(termo.vendedorNome || 'Vendedor')}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="pt-info-grid">
+        <div>
+          <div class="pt-lbl">Cliente</div>
+          <div class="pt-val">${escapeHtml(termo.cliente)}</div>
+        </div>
+        <div>
+          <div class="pt-lbl">Nº Pedido</div>
+          <div class="pt-val" style="color:#1D4ED8;">#${escapeHtml(termo.numeroPedido)}</div>
+        </div>
+        <div>
+          <div class="pt-lbl">Prazo de Entrega</div>
+          <div class="pt-val">${formatDateBR(termo.prazo)}</div>
+        </div>
+        ${termo.telefone ? `
+          <div>
+            <div class="pt-lbl">Telefone</div>
+            <div class="pt-val" style="font-size:0.9em;">${escapeHtml(termo.telefone)}</div>
+          </div>
+        ` : ''}
+      </div>
+
+      <table class="table-print pt-table">
+        <thead>
+          <tr style="background:#F1F5F9;">
+            <th style="width:28px;text-align:left;">#</th>
+            <th style="text-align:left;">Produto</th>
+            <th style="width:90px;text-align:right;">Qtd</th>
+            <th style="text-align:left;">Serviço / Observação</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${(termo.itens || []).map((it, i) => `
+            <tr>
+              <td style="font-weight:700;">${i + 1}</td>
+              <td style="font-weight:800;">
+                <div style="display:flex;align-items:center;gap:8px;">
+                  ${it.foto ? `<img src="${escapeHtml(it.foto)}" alt="" class="pt-item-photo" />` : ''}
+                  <div>
+                    <div>${escapeHtml(it.nomeProduto)}</div>
+                    ${it.marceneirosNomes?.length ? `<div style="font-size:0.8em;font-weight:700;color:#475569;">Marceneiro(s): ${escapeHtml(it.marceneirosNomes.join(', '))}</div>` : ''}
+                  </div>
+                </div>
+              </td>
+              <td style="text-align:right;font-weight:800;white-space:nowrap;">${formatNumber(it.quantidade)} ${escapeHtml(it.unidade || 'UN')}</td>
+              <td>
+                ${it.servico && it.servico !== 'Sem serviço' ? `<strong>${escapeHtml(it.servico)}</strong>` : '<span style="color:#64748B;">—</span>'}
+                ${it.observacao ? `<div style="font-size:0.84em;color:#334155;">${escapeHtml(it.observacao)}</div>` : ''}
+              </td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+
+      ${termo.observacoes ? `
+        <div class="pt-obs">
+          <div class="pt-lbl">Observações Gerais</div>
+          <div style="font-weight:600;margin-top:2px;">${escapeHtml(termo.observacoes)}</div>
+        </div>
+      ` : ''}
+
+      <div class="print-signatures pt-sigs">
+        <div class="print-signature-box"><div>Vendedor(a)</div></div>
+        <div class="print-signature-box"><div>Produção</div></div>
+        <div class="print-signature-box"><div>Conferência / Retirada</div></div>
+        <div class="print-signature-box pt-client-sig-box">
+          ${isSigned ? `
+            <img src="${escapeHtml(sig.imagemUrl)}" alt="Assinatura eletrônica do cliente" class="pt-client-sig-img" />
+          ` : publicMode ? `
+            <span class="pt-client-sig-pending">Assinatura eletrônica pendente abaixo</span>
+          ` : ''}
+          <div>
+            Cliente${isSigned ? `: ${escapeHtml(sig.nomeAssinante)}` : ''}
+            ${isSigned ? `<span class="pt-client-sig-meta">Assinado online em ${escapeHtml(signedDateStr)} • Cód: ${escapeHtml(shortHash)}</span>` : ''}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
 }

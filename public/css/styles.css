@@ -1291,3 +1291,77 @@ img {
 .print-term-compact-3 .pt-obs { padding: 4px 6px; margin-bottom: 5px; }
 .print-term-compact-3 .pt-sigs { margin-top: 12px !important; }
 .print-term-compact-3 .print-term-cutline { margin: 7px 0; }
+
+/* Assinatura eletrônica do cliente no Termo de Produção */
+.pt-client-sig-box {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+}
+.pt-client-sig-img {
+  max-height: 44px;
+  max-width: 100%;
+  object-fit: contain;
+  display: block;
+  margin: 0 auto 3px;
+}
+.pt-client-sig-meta {
+  display: block;
+  font-size: 0.8em;
+  font-weight: 600;
+  color: #475569;
+  margin-top: 1px;
+}
+.pt-client-sig-pending {
+  display: block;
+  font-size: 0.72em;
+  font-weight: 700;
+  color: #D97706;
+  margin-bottom: 4px;
+}
+.print-term-compact-2 .pt-client-sig-img { max-height: 34px; }
+.print-term-compact-3 .pt-client-sig-img { max-height: 26px; }
+.print-term-compact-3 .pt-client-sig-meta { font-size: 0.74em; }
+
+/* Página pública de assinatura eletrônica (/assinar.html) */
+.public-sign-shell {
+  min-height: 100vh;
+  padding: 16px 12px 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+.public-sign-card {
+  width: 100%;
+  max-width: 780px;
+}
+.sig-canvas-wrap {
+  position: relative;
+  border: 2px dashed #94A3B8;
+  border-radius: 12px;
+  background: #FFFFFF;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+.sig-canvas-wrap canvas {
+  display: block;
+  width: 100%;
+  height: 190px;
+  cursor: crosshair;
+  touch-action: none;
+}
+.sig-canvas-guide {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 36px;
+  border-bottom: 1px solid #CBD5E1;
+  pointer-events: none;
+}
+@media print {
+  .public-sign-shell { padding: 0; background: #fff; }
+  .public-sign-shell .print-term-page { box-shadow: none; padding: 0; max-width: 100%; }
+}

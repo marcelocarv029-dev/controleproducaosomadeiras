@@ -10,7 +10,9 @@ import {
   authenticateUser,
   sanitizeStateForClient,
   mergeUserSecretsOnRestore,
-  canUserExecuteSyncOp
+  canUserExecuteSyncOp,
+  buildPublicTermPayload,
+  applyPublicTermSignature
 } from './public/js/logic.js';
 import {
   getSupabaseConfig,
@@ -21,6 +23,7 @@ import {
   loadSupabaseState,
   saveSupabaseState,
   syncOpsWithSupabase,
+  signPublicTermWithSupabase,
   uploadPhotoToSupabaseStorage
 } from './api/_lib/supabaseStore.js';
 
@@ -230,6 +233,64 @@ export function createAppServer(options = {}) {
         }
 
         return sendJson(res, 200, { ok: true, results, state: sanitizeStateForClient(db) });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'GET' && pathname === '/api/termo-publico') {
+      try {
+        const token = String(urlObj.searchParams.get('t') || '').trim();
+        if (!token) {
+          return sendJson(res, 400, { ok: false, error: 'Link de assinatura inválido.' });
+        }
+        const snapshot = useSupabase ? (await loadSupabaseState(fetchImpl, env)).state : db;
+        const termo = (snapshot?.termosProducao || []).find((t) => t.assinaturaToken === token);
+        if (!termo) {
+          return sendJson(res, 404, { ok: false, error: 'Termo de produção não encontrado ou link expirado.' });
+        }
+        return sendJson(res, 200, { ok: true, termo: buildPublicTermPayload(termo) });
+      } catch (err) {
+        return sendJson(res, 500, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/termo-publico') {
+      try {
+        const body = await readJsonBody(req);
+        const ip = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim();
+        const userAgent = String(req.headers['user-agent'] || '');
+
+        if (useSupabase) {
+          const result = await signPublicTermWithSupabase(
+            {
+              token: body?.token,
+              nomeAssinante: body?.nomeAssinante,
+              imagemDataUrl: body?.imagemDataUrl,
+              ip,
+              userAgent
+            },
+            fetchImpl,
+            env
+          );
+          if (!result.ok) {
+            return sendJson(res, result.status || 400, { ok: false, error: result.error });
+          }
+          return sendJson(res, 200, { ok: true, termo: buildPublicTermPayload(result.termo) });
+        }
+
+        const result = applyPublicTermSignature(db, {
+          token: body?.token,
+          nomeAssinante: body?.nomeAssinante,
+          imagemUrl: body?.imagemDataUrl,
+          ip,
+          userAgent
+        });
+        if (!result.ok) {
+          return sendJson(res, result.status || 400, { ok: false, error: result.error });
+        }
+        saveDb(db, dbFilePath);
+        return sendJson(res, 200, { ok: true, termo: buildPublicTermPayload(result.termo) });
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: err.message });
       }

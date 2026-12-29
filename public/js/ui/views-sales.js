@@ -23,7 +23,8 @@ import {
   canUndoStockExit,
   getMarceneirosList,
   getMoveisFavoriteProducts,
-  filterProductsWithWildcard
+  filterProductsWithWildcard,
+  renderTermDocumentHtml
 } from '../logic.js';
 import {
   renderStatusPill,
@@ -88,91 +89,22 @@ export function buildOrderWhatsappText(order) {
 }
 
 function buildSingleTermCopyHtml(termo, copyNum, totalCopies) {
-  return `
-    <div class="print-term-copy">
-      <div class="pt-header">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
-          <div>
-            <div class="pt-brand">SOMADEIRAS — PRÉ-MOLDADOS &amp; MARCENARIA</div>
-            <div class="pt-title">
-              TERMO DE PRODUÇÃO • PEDIDO #${escapeHtml(termo.numeroPedido)}
-              ${totalCopies > 1 ? `<span class="pt-via">(${copyNum}ª VIA)</span>` : ''}
-            </div>
-          </div>
-          <div class="pt-meta">
-            <div>Emissão: ${formatDateBR(termo.data || getLocalDateStr())} ${escapeHtml(termo.hora || getLocalTimeStr())}</div>
-            <div>Vendedor: ${escapeHtml(termo.vendedorNome || 'Vendedor')}</div>
-          </div>
-        </div>
-      </div>
+  return renderTermDocumentHtml(termo, { copyNum, totalCopies });
+}
 
-      <div class="pt-info-grid">
-        <div>
-          <div class="pt-lbl">Cliente</div>
-          <div class="pt-val">${escapeHtml(termo.cliente)}</div>
-        </div>
-        <div>
-          <div class="pt-lbl">Nº Pedido</div>
-          <div class="pt-val" style="color:#1D4ED8;">#${escapeHtml(termo.numeroPedido)}</div>
-        </div>
-        <div>
-          <div class="pt-lbl">Prazo de Entrega</div>
-          <div class="pt-val">${formatDateBR(termo.prazo)}</div>
-        </div>
-        ${termo.telefone ? `
-          <div>
-            <div class="pt-lbl">Telefone</div>
-            <div class="pt-val" style="font-size:0.9em;">${escapeHtml(termo.telefone)}</div>
-          </div>
-        ` : ''}
-      </div>
+function buildTermSignatureUrl(termo) {
+  if (!termo?.assinaturaToken) return '';
+  const origin = typeof window !== 'undefined' && window.location ? window.location.origin : '';
+  return `${origin}/assinar.html?t=${encodeURIComponent(termo.assinaturaToken)}`;
+}
 
-      <table class="table-print pt-table">
-        <thead>
-          <tr style="background:#F1F5F9;">
-            <th style="width:28px;text-align:left;">#</th>
-            <th style="text-align:left;">Produto</th>
-            <th style="width:90px;text-align:right;">Qtd</th>
-            <th style="text-align:left;">Serviço / Observação</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${(termo.itens || []).map((it, i) => `
-            <tr>
-              <td style="font-weight:700;">${i + 1}</td>
-              <td style="font-weight:800;">
-                <div style="display:flex;align-items:center;gap:8px;">
-                  ${it.foto ? `<img src="${it.foto}" alt="" class="pt-item-photo" />` : ''}
-                  <div>
-                    <div>${escapeHtml(it.nomeProduto)}</div>
-                    ${it.marceneirosNomes?.length ? `<div style="font-size:0.8em;font-weight:700;color:#475569;">Marceneiro(s): ${escapeHtml(it.marceneirosNomes.join(', '))}</div>` : ''}
-                  </div>
-                </div>
-              </td>
-              <td style="text-align:right;font-weight:800;white-space:nowrap;">${formatNumber(it.quantidade)} ${escapeHtml(it.unidade || 'UN')}</td>
-              <td>
-                ${it.servico && it.servico !== 'Sem serviço' ? `<strong>${escapeHtml(it.servico)}</strong>` : '<span style="color:#64748B;">—</span>'}
-                ${it.observacao ? `<div style="font-size:0.84em;color:#334155;">${escapeHtml(it.observacao)}</div>` : ''}
-              </td>
-            </tr>
-          `).join('')}
-        </tbody>
-      </table>
-
-      ${termo.observacoes ? `
-        <div class="pt-obs">
-          <div class="pt-lbl">Observações Gerais</div>
-          <div style="font-weight:600;margin-top:2px;">${escapeHtml(termo.observacoes)}</div>
-        </div>
-      ` : ''}
-
-      <div class="print-signatures pt-sigs">
-        <div class="print-signature-box"><div>Vendedor(a)</div></div>
-        <div class="print-signature-box"><div>Produção</div></div>
-        <div class="print-signature-box"><div>Conferência / Retirada</div></div>
-      </div>
-    </div>
-  `;
+function buildTermWhatsappShareUrl(termo, signUrl) {
+  let digits = String(termo?.telefone || '').replace(/\D/g, '');
+  if (digits.length === 10 || digits.length === 11) {
+    digits = `55${digits}`;
+  }
+  const msg = `Olá ${termo?.cliente || ''}, segue o Termo de Produção do Pedido #${termo?.numeroPedido || ''} para conferência e assinatura eletrônica:\n${signUrl}`;
+  return digits ? `https://wa.me/${digits}?text=${encodeURIComponent(msg)}` : `https://wa.me/?text=${encodeURIComponent(msg)}`;
 }
 
 export function openPrintTermView(termo, onClose) {
@@ -202,6 +134,9 @@ export function openPrintTermView(termo, onClose) {
     });
   };
 
+  const canShareSignature = termo?.status !== 'CANCELADO' && Boolean(termo?.assinaturaToken);
+  const isSigned = termo?.assinaturaCliente?.status === 'ASSINADO';
+
   overlay.innerHTML = `
     <div class="print-term-actions no-print">
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-right:auto;">
@@ -210,6 +145,14 @@ export function openPrintTermView(termo, onClose) {
         <button type="button" class="chip pt-copies-btn" data-copies="2" style="min-height:34px;padding:4px 12px;">2 vias</button>
         <button type="button" class="chip pt-copies-btn" data-copies="3" style="min-height:34px;padding:4px 12px;">3 vias</button>
       </div>
+      ${canShareSignature ? `
+        <button type="button" class="btn btn-outline btn-sm" id="pt-wa-sign" style="background:#ECFDF5;color:#166534;border-color:#86EFAC;">
+          📲 ${isSigned ? 'Reenviar WhatsApp' : 'Enviar p/ Assinar'}
+        </button>
+        <button type="button" class="btn btn-outline btn-sm" id="pt-copy-sign" style="background:#fff;">
+          🔗 Copiar Link
+        </button>
+      ` : ''}
       <button type="button" class="btn btn-primary btn-sm" id="pt-do-print">🖨️ IMPRIMIR / PDF</button>
       <button type="button" class="btn btn-outline btn-sm" id="pt-close" style="background:#fff;">✕ Fechar</button>
     </div>
@@ -231,6 +174,15 @@ export function openPrintTermView(termo, onClose) {
       copies = Number(btn.dataset.copies) || 1;
       renderCopies();
     });
+  });
+  overlay.querySelector('#pt-wa-sign')?.addEventListener('click', () => {
+    const signUrl = buildTermSignatureUrl(termo);
+    window.open(buildTermWhatsappShareUrl(termo, signUrl), '_blank', 'noopener,noreferrer');
+  });
+  overlay.querySelector('#pt-copy-sign')?.addEventListener('click', async () => {
+    const signUrl = buildTermSignatureUrl(termo);
+    const ok = await copyTextToClipboard(signUrl);
+    showToast(ok ? '🔗 Link de assinatura copiado!' : 'Não foi possível copiar o link.', ok ? 'success' : 'warning');
   });
   overlay.querySelector('#pt-close')?.addEventListener('click', cleanup);
   overlay.querySelector('#pt-do-print')?.addEventListener('click', () => window.print());
@@ -876,9 +828,14 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
 
           listEl.innerHTML = filtered.map((t) => {
             const canceled = t.status === 'CANCELADO';
+            const sig = t.assinaturaCliente || {};
+            const isSigned = sig.status === 'ASSINADO' && Boolean(sig.imagemUrl);
+            const signedWhen = isSigned && sig.assinadoEm
+              ? new Date(sig.assinadoEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })
+              : '';
             return `
               <div class="board-card" style="${canceled ? 'opacity:0.65;' : ''}">
-                <div class="row-between" style="align-items:flex-start;">
+                <div class="row-between" style="align-items:flex-start;gap:8px;">
                   <div>
                     <div class="fw-800" style="font-size:1.1rem;color:var(--blue);">
                       Pedido #${escapeHtml(t.numeroPedido)} — ${escapeHtml(t.cliente)}
@@ -887,8 +844,25 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                       Prazo: <strong>${formatDateBR(t.prazo)}</strong> • Por: ${escapeHtml(t.vendedorNome || 'Vendedor')}
                     </div>
                   </div>
-                  ${canceled ? renderStatusPill('red', 'CANCELADO') : renderStatusPill('blue', 'ABERTO')}
+                  <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
+                    ${canceled ? renderStatusPill('red', 'CANCELADO') : renderStatusPill('blue', 'ABERTO')}
+                    ${!canceled ? (
+                      isSigned
+                        ? renderStatusPill('green', '✍️ ASSINADO')
+                        : renderStatusPill('yellow', '⏳ AGUARD. ASSINATURA')
+                    ) : ''}
+                  </div>
                 </div>
+
+                ${isSigned ? `
+                  <div style="display:flex;align-items:center;gap:10px;padding:6px 10px;border-radius:8px;background:#F0FDF4;border:1px solid #BBF7D0;font-size:0.8rem;font-weight:700;color:#166534;">
+                    <img src="${escapeHtml(sig.imagemUrl)}" alt="Assinatura" style="height:30px;max-width:90px;object-fit:contain;background:#fff;border:1px solid #DCFCE7;border-radius:4px;padding:2px;" />
+                    <div>
+                      <div>Assinado por: ${escapeHtml(sig.nomeAssinante || t.cliente)}</div>
+                      ${signedWhen ? `<div style="font-size:0.75rem;color:#15803D;">Em ${escapeHtml(signedWhen)}</div>` : ''}
+                    </div>
+                  </div>
+                ` : ''}
 
                 <div class="stack" style="gap:5px;">
                   ${(t.itens || []).map((it) => `
@@ -907,6 +881,17 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                   <button type="button" class="btn btn-primary btn-sm btn-print-trm" data-id="${t.id}" style="flex:1;">
                     🖨️ Imprimir / PDF
                   </button>
+                  ${!canceled ? `
+                    <button type="button" class="btn btn-outline btn-sm btn-wa-sign-trm" data-id="${t.id}" style="color:#166534;border-color:#86EFAC;background:#ECFDF5;">
+                      📲 ${isSigned ? 'Reenviar' : 'Enviar p/ Assinar'}
+                    </button>
+                    <button type="button" class="btn btn-outline btn-sm btn-copy-sign-trm" data-id="${t.id}">
+                      🔗 ${isSigned ? 'Link Assinado' : 'Copiar Link'}
+                    </button>
+                  ` : ''}
+                  ${canManage && !canceled && isSigned ? `
+                    <button type="button" class="btn btn-outline btn-sm btn-reset-sign-trm" data-id="${t.id}">🔄 Nova Assinatura</button>
+                  ` : ''}
                   ${canManage && !canceled ? `
                     <button type="button" class="btn btn-outline btn-sm btn-edit-trm" data-id="${t.id}">✏️ Editar</button>
                     <button type="button" class="btn btn-outline btn-sm btn-cancel-trm" data-id="${t.id}" style="color:var(--red);border-color:#FCA5A5;">Cancelar</button>
@@ -919,10 +904,58 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
             `;
           }).join('');
 
+          const ensureTermWithToken = async (termo) => {
+            if (!termo) return null;
+            if (termo.assinaturaToken) return termo;
+            const res = await onMutate('ENSURE_TERM_SIGNATURE_TOKEN', { termoId: termo.id });
+            if (!res.ok || !res.termo) {
+              showToast(res.error || 'Não foi possível gerar o link deste termo.', 'error');
+              return null;
+            }
+            return res.termo;
+          };
+
           listEl.querySelectorAll('.btn-print-trm').forEach((btn) => {
             btn.addEventListener('click', () => {
               const found = allTerms.find((t) => t.id === btn.dataset.id);
               if (found) openPrintTermView(found);
+            });
+          });
+
+          listEl.querySelectorAll('.btn-wa-sign-trm').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+              const found = allTerms.find((t) => t.id === btn.dataset.id);
+              const ensured = await ensureTermWithToken(found);
+              if (!ensured) return;
+              const signUrl = buildTermSignatureUrl(ensured);
+              window.open(buildTermWhatsappShareUrl(ensured, signUrl), '_blank', 'noopener,noreferrer');
+            });
+          });
+
+          listEl.querySelectorAll('.btn-copy-sign-trm').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+              const found = allTerms.find((t) => t.id === btn.dataset.id);
+              const ensured = await ensureTermWithToken(found);
+              if (!ensured) return;
+              const signUrl = buildTermSignatureUrl(ensured);
+              const ok = await copyTextToClipboard(signUrl);
+              showToast(ok ? '🔗 Link de assinatura copiado!' : 'Não foi possível copiar o link.', ok ? 'success' : 'warning');
+            });
+          });
+
+          listEl.querySelectorAll('.btn-reset-sign-trm').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const found = allTerms.find((t) => t.id === btn.dataset.id);
+              confirmDangerousAction({
+                title: 'Solicitar Nova Assinatura',
+                message: `Deseja invalidar a assinatura atual do Pedido #${found?.numeroPedido || ''} (${found?.cliente || ''}) e gerar um novo link para assinar novamente?`,
+                confirmLabel: 'Gerar Novo Link',
+                onConfirm: async () => {
+                  const res = await onMutate('RESET_TERM_SIGNATURE', { termoId: btn.dataset.id });
+                  if (res.ok) showToast('🔄 Novo link de assinatura gerado!');
+                  else showToast(res.error || 'Erro ao gerar novo link', 'error');
+                }
+              });
             });
           });
 

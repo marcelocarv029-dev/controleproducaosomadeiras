@@ -42,7 +42,11 @@ import {
   canEditEntry,
   canRegisterProduction,
   getDefaultRouteForUser,
-  purgeDemoData
+  purgeDemoData,
+  buildPublicTermPayload,
+  applyPublicTermSignature,
+  computeTermIntegrityHash,
+  renderTermDocumentHtml
 } from '../public/js/logic.js';
 import { createAppServer } from '../server.mjs';
 import {
@@ -1803,4 +1807,185 @@ test('Lançamento em lote de itens do Termo (SAVE_PRODUCTION_BATCH)', () => {
   assert.equal(createdForPed.some((r) => r.produtoNaoCadastrado === true && r.produtoTemp?.nome === 'CANCELA COM 1,60X2,0' && r.quantidade === 3), true);
   assert.ok(trm.termo.itens.every((it) => it.manualStatus === 'PRODUZINDO'));
   assert.ok(trm.termo.itens.every((it) => it.marceneirosNomes.includes('Carlos Marceneiro')));
+});
+
+test('Assinatura eletrônica do Termo: token, assinatura sem CPF/RG, edição invalida e HTML compartilhado', () => {
+  const db = createTestDatabase();
+  const fakePng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+  const saved = applySyncOp(db, {
+    opId: 'op_sig_trm_1',
+    type: 'SAVE_PRODUCTION_TERM',
+    actorId: 'usr_admin',
+    actorName: 'Administrador',
+    payload: {
+      cliente: 'JOÃO DA SILVA',
+      numeroPedido: '774411',
+      prazo: '2027-02-10',
+      telefone: '(31) 99999-1111',
+      observacoes: 'Entregar na obra',
+      itens: [
+        { produtoId: 'prd_porta080', nomeProduto: 'Porta 0,80 x 2,10', setor: SECTORS.MARCENARIA, quantidade: 2, unidade: 'UN' }
+      ]
+    }
+  });
+  assert.equal(saved.ok, true);
+  assert.ok(saved.termo.assinaturaToken && saved.termo.assinaturaToken.length >= 16);
+  assert.equal(saved.termo.assinaturaCliente.status, 'PENDENTE');
+
+  const pubBefore = buildPublicTermPayload(saved.termo);
+  assert.equal(pubBefore.numeroPedido, '774411');
+  assert.equal(pubBefore.assinaturaCliente.status, 'PENDENTE');
+  assert.equal(pubBefore.assinaturaToken, undefined);
+
+  // Não exige CPF ou RG: apenas token, nome completo e desenho da assinatura
+  const signRes = applyPublicTermSignature(db, {
+    token: saved.termo.assinaturaToken,
+    nomeAssinante: 'João da Silva',
+    imagemUrl: fakePng,
+    ip: '203.0.113.10',
+    userAgent: 'TestAgent/1.0'
+  });
+  assert.equal(signRes.ok, true);
+  assert.equal(signRes.termo.assinaturaCliente.status, 'ASSINADO');
+  assert.equal(signRes.termo.assinaturaCliente.nomeAssinante, 'João da Silva');
+  assert.equal(signRes.termo.assinaturaCliente.hashDocumento, computeTermIntegrityHash(saved.termo));
+  assert.ok(db.notificacoes.some((n) => n.tipo === 'TERMO_ASSINADO' && n.refId === saved.termo.id));
+
+  // HTML do termo exibe a assinatura eletrônica do cliente
+  const docHtml = renderTermDocumentHtml(saved.termo);
+  assert.ok(docHtml.includes('João da Silva'));
+  assert.ok(docHtml.includes(fakePng));
+
+  // Não permite assinar duas vezes o mesmo termo
+  const dupRes = applyPublicTermSignature(db, {
+    token: saved.termo.assinaturaToken,
+    nomeAssinante: 'Outro Nome',
+    imagemUrl: fakePng
+  });
+  assert.equal(dupRes.ok, false);
+  assert.equal(dupRes.status, 409);
+
+  // Editar itens do termo assinado invalida assinatura e gira o token
+  const oldToken = saved.termo.assinaturaToken;
+  const edited = applySyncOp(db, {
+    opId: 'op_sig_trm_edit',
+    type: 'SAVE_PRODUCTION_TERM',
+    actorId: 'usr_admin',
+    payload: {
+      id: saved.termo.id,
+      cliente: 'JOÃO DA SILVA',
+      numeroPedido: '774411',
+      prazo: '2027-02-10',
+      telefone: '(31) 99999-1111',
+      observacoes: 'Entregar na obra',
+      itens: [
+        { produtoId: 'prd_porta080', nomeProduto: 'Porta 0,80 x 2,10', setor: SECTORS.MARCENARIA, quantidade: 4, unidade: 'UN' }
+      ]
+    }
+  });
+  assert.equal(edited.ok, true);
+  assert.equal(edited.termo.assinaturaCliente.status, 'PENDENTE');
+  assert.notEqual(edited.termo.assinaturaToken, oldToken);
+
+  // Reset de assinatura + termo legado sem token
+  db.termosProducao.push({
+    id: 'trm_legado',
+    numeroPedido: '888111',
+    cliente: 'CLIENTE LEGADO',
+    prazo: '2027-03-01',
+    status: 'ABERTO',
+    itens: [{ id: 'it_l1', nomeProduto: 'Estaca 2M', setor: SECTORS.PRE_MOLDADOS, quantidade: 10, unidade: 'UN' }]
+  });
+  const ensured = applySyncOp(db, {
+    opId: 'op_ensure_leg',
+    type: 'ENSURE_TERM_SIGNATURE_TOKEN',
+    actorId: 'usr_admin',
+    payload: { termoId: 'trm_legado' }
+  });
+  assert.equal(ensured.ok, true);
+  assert.ok(ensured.termo.assinaturaToken);
+
+  // Cancelar termo bloqueia assinatura pública
+  applySyncOp(db, {
+    opId: 'op_cancel_leg',
+    type: 'CANCEL_PRODUCTION_TERM',
+    actorId: 'usr_admin',
+    payload: { termoId: 'trm_legado' }
+  });
+  const canceledSign = applyPublicTermSignature(db, {
+    token: ensured.termo.assinaturaToken,
+    nomeAssinante: 'Cliente',
+    imagemUrl: fakePng
+  });
+  assert.equal(canceledSign.ok, false);
+  assert.equal(canceledSign.status, 400);
+});
+
+test('Endpoint público /api/termo-publico GET e POST sem autenticação', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-sign-api-'));
+  const dbPath = path.join(tmpDir, 'db.json');
+  const seedDb = createTestDatabase();
+  const fakePng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+  applySyncOp(seedDb, {
+    opId: 'op_srv_trm',
+    type: 'SAVE_PRODUCTION_TERM',
+    actorId: 'usr_admin',
+    payload: {
+      cliente: 'MARIA OLIVEIRA',
+      numeroPedido: '332211',
+      prazo: '2027-04-15',
+      itens: [
+        { produtoId: 'prd_porta080', nomeProduto: 'Porta 0,80 x 2,10', setor: SECTORS.MARCENARIA, quantidade: 1, unidade: 'UN' }
+      ]
+    }
+  });
+  const token = seedDb.termosProducao[0].assinaturaToken;
+  fs.writeFileSync(dbPath, JSON.stringify(seedDb, null, 2), 'utf8');
+
+  try {
+    const server = createAppServer({ dbFilePath: dbPath, env: {} });
+
+    const missingRes = await invokeServer(server, {
+      method: 'GET',
+      url: '/api/termo-publico?t=token_inexistente'
+    });
+    assert.equal(missingRes.status, 404);
+
+    const getRes = await invokeServer(server, {
+      method: 'GET',
+      url: `/api/termo-publico?t=${encodeURIComponent(token)}`
+    });
+    assert.equal(getRes.status, 200);
+    const getJson = JSON.parse(getRes.body);
+    assert.equal(getJson.ok, true);
+    assert.equal(getJson.termo.cliente, 'MARIA OLIVEIRA');
+    assert.equal(getJson.termo.assinaturaCliente.status, 'PENDENTE');
+
+    const postRes = await invokeServer(server, {
+      method: 'POST',
+      url: '/api/termo-publico',
+      body: {
+        token,
+        nomeAssinante: 'Maria Oliveira',
+        imagemDataUrl: fakePng
+      }
+    });
+    assert.equal(postRes.status, 200);
+    const postJson = JSON.parse(postRes.body);
+    assert.equal(postJson.ok, true);
+    assert.equal(postJson.termo.assinaturaCliente.status, 'ASSINADO');
+    assert.equal(postJson.termo.assinaturaCliente.nomeAssinante, 'Maria Oliveira');
+
+    // Confirma persistência no GET subsequente
+    const getAfter = await invokeServer(server, {
+      method: 'GET',
+      url: `/api/termo-publico?t=${encodeURIComponent(token)}`
+    });
+    assert.equal(getAfter.status, 200);
+    assert.equal(JSON.parse(getAfter.body).termo.assinaturaCliente.status, 'ASSINADO');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

@@ -1,8 +1,9 @@
-const CACHE_NAME = 'controle-producao-v28';
+const CACHE_NAME = 'controle-producao-v29';
 
 const APP_SHELL = [
   '/',
   '/index.html',
+  '/assinar.html',
   '/manifest.webmanifest',
   '/css/styles.css',
   '/icons/icon.svg',
@@ -15,6 +16,7 @@ const APP_SHELL = [
   '/js/sync.js',
   '/js/voice.js',
   '/js/app.js',
+  '/js/assinar.js',
   '/js/ui/components.js',
   '/js/ui/views-auth.js',
   '/js/ui/views-production.js',

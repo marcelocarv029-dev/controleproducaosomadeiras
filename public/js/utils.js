@@ -250,6 +250,10 @@ function randomHex(len = 16) {
   return Math.random().toString(36).slice(2).padEnd(len, '0').slice(0, len);
 }
 
+export function generateSecureToken(len = 32) {
+  return randomHex(len);
+}
+
 function hashWithRounds(plain, salt, rounds) {
   let digest = `${salt}:${String(plain ?? '')}`;
   for (let i = 0; i < rounds; i++) {
