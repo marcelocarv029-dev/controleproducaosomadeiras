@@ -151,7 +151,7 @@ function renderTermPage(termo) {
     `}
 
     <div class="print-term-page">
-      ${renderTermDocumentHtml(termo, { publicMode: !isSigned && !isCanceled })}
+      ${renderTermDocumentHtml(termo, { publicMode: !isSigned && !isCanceled, itemLayout: 'list' })}
     </div>
 
     ${!isCanceled && !isSigned ? `

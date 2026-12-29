@@ -1361,6 +1361,92 @@ img {
   border-bottom: 1px solid #CBD5E1;
   pointer-events: none;
 }
+/* Lista de itens otimizada para leitura na página pública de assinatura */
+.pt-items-list {
+  border: 1px solid #CBD5E1;
+  border-radius: 10px;
+  overflow: hidden;
+  margin-bottom: 10px;
+  background: #FFFFFF;
+}
+.pt-items-list-header {
+  background: #F1F5F9;
+  padding: 7px 12px;
+  font-size: 0.75em;
+  font-weight: 800;
+  color: #475569;
+  letter-spacing: 0.03em;
+  border-bottom: 1px solid #CBD5E1;
+}
+.pt-list-item {
+  padding: 10px 12px;
+  border-bottom: 1px solid #E2E8F0;
+}
+.pt-list-item:last-child {
+  border-bottom: none;
+}
+.pt-list-item-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+.pt-list-item-title {
+  font-size: 0.96em;
+  font-weight: 800;
+  color: #0F172A;
+  line-height: 1.3;
+  word-break: break-word;
+}
+.pt-list-idx {
+  color: #64748B;
+  margin-right: 4px;
+}
+.pt-list-qty {
+  font-size: 0.92em;
+  font-weight: 800;
+  color: #1D4ED8;
+  background: #EFF6FF;
+  border: 1px solid #BFDBFE;
+  border-radius: 999px;
+  padding: 2px 10px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.pt-list-item-sub {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 6px;
+}
+.pt-list-item-details {
+  font-size: 0.84em;
+  color: #334155;
+  line-height: 1.35;
+}
+.pt-list-item-details strong {
+  color: #0F172A;
+}
+
+@media (max-width: 640px) {
+  .public-sign-shell .print-term-page { padding: 14px; }
+  .public-sign-shell .pt-meta { text-align: left; }
+  .public-sign-shell .pt-sigs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 20px !important;
+  }
+  .public-sign-shell .pt-client-sig-box {
+    grid-column: 1 / -1;
+    margin-top: 6px;
+  }
+  .public-sign-shell .pt-client-sig-box > div {
+    width: 100%;
+    word-break: break-word;
+  }
+}
+
 @media print {
   .public-sign-shell { padding: 0; background: #fff; }
   .public-sign-shell .print-term-page { box-shadow: none; padding: 0; max-width: 100%; }

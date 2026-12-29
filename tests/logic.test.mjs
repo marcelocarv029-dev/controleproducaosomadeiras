@@ -1853,10 +1853,16 @@ test('Assinatura eletrônica do Termo: token, assinatura sem CPF/RG, edição in
   assert.equal(signRes.termo.assinaturaCliente.hashDocumento, computeTermIntegrityHash(saved.termo));
   assert.ok(db.notificacoes.some((n) => n.tipo === 'TERMO_ASSINADO' && n.refId === saved.termo.id));
 
-  // HTML do termo exibe a assinatura eletrônica do cliente
+  // HTML do termo exibe a assinatura eletrônica do cliente (tabela padrão e lista para assinatura)
   const docHtml = renderTermDocumentHtml(saved.termo);
   assert.ok(docHtml.includes('João da Silva'));
   assert.ok(docHtml.includes(fakePng));
+  assert.ok(docHtml.includes('<table'));
+
+  const listHtml = renderTermDocumentHtml(saved.termo, { itemLayout: 'list' });
+  assert.ok(listHtml.includes('pt-items-list'));
+  assert.ok(listHtml.includes('Porta 0,80 x 2,10'));
+  assert.equal(listHtml.includes('<table'), false);
 
   // Não permite assinar duas vezes o mesmo termo
   const dupRes = applyPublicTermSignature(db, {

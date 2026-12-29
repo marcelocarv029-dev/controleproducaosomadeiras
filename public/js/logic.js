@@ -3395,11 +3395,84 @@ export function applyPublicTermSignature(db, payload = {}) {
   return { ok: true, termo };
 }
 
-export function renderTermDocumentHtml(termo, { copyNum = 1, totalCopies = 1, publicMode = false } = {}) {
+export function renderTermDocumentHtml(
+  termo,
+  { copyNum = 1, totalCopies = 1, publicMode = false, itemLayout = 'table' } = {}
+) {
   const sig = termo?.assinaturaCliente || {};
   const isSigned = sig.status === 'ASSINADO' && Boolean(sig.imagemUrl);
   const signedDateStr = isSigned ? formatSignatureTimestampBR(sig.assinadoEm) : '';
   const shortHash = sig.hashDocumento ? String(sig.hashDocumento).slice(0, 12).toUpperCase() : '';
+  const itens = termo?.itens || [];
+
+  const itensHtml = itemLayout === 'list'
+    ? `
+      <div class="pt-items-list">
+        <div class="pt-items-list-header">ITENS DO PEDIDO (${itens.length})</div>
+        ${itens.map((it, i) => {
+          const hasDetails = Boolean(
+            it.foto ||
+            (it.servico && it.servico !== 'Sem serviço') ||
+            it.observacao ||
+            it.marceneirosNomes?.length
+          );
+          return `
+            <div class="pt-list-item">
+              <div class="pt-list-item-top">
+                <div class="pt-list-item-title">
+                  <span class="pt-list-idx">${i + 1}.</span>
+                  <span>${escapeHtml(it.nomeProduto)}</span>
+                </div>
+                <div class="pt-list-qty">${formatNumber(it.quantidade)} ${escapeHtml(it.unidade || 'UN')}</div>
+              </div>
+              ${hasDetails ? `
+                <div class="pt-list-item-sub">
+                  ${it.foto ? `<img src="${escapeHtml(it.foto)}" alt="" class="pt-item-photo" />` : ''}
+                  <div class="pt-list-item-details">
+                    ${it.servico && it.servico !== 'Sem serviço' ? `<div><strong>Serviço:</strong> ${escapeHtml(it.servico)}</div>` : ''}
+                    ${it.observacao ? `<div><strong>Observação:</strong> ${escapeHtml(it.observacao)}</div>` : ''}
+                    ${it.marceneirosNomes?.length ? `<div><strong>Marceneiro(s):</strong> ${escapeHtml(it.marceneirosNomes.join(', '))}</div>` : ''}
+                  </div>
+                </div>
+              ` : ''}
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `
+    : `
+      <table class="table-print pt-table">
+        <thead>
+          <tr style="background:#F1F5F9;">
+            <th style="width:28px;text-align:left;">#</th>
+            <th style="text-align:left;">Produto</th>
+            <th style="width:90px;text-align:right;">Qtd</th>
+            <th style="text-align:left;">Serviço / Observação</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${itens.map((it, i) => `
+            <tr>
+              <td style="font-weight:700;">${i + 1}</td>
+              <td style="font-weight:800;">
+                <div style="display:flex;align-items:center;gap:8px;">
+                  ${it.foto ? `<img src="${escapeHtml(it.foto)}" alt="" class="pt-item-photo" />` : ''}
+                  <div>
+                    <div>${escapeHtml(it.nomeProduto)}</div>
+                    ${it.marceneirosNomes?.length ? `<div style="font-size:0.8em;font-weight:700;color:#475569;">Marceneiro(s): ${escapeHtml(it.marceneirosNomes.join(', '))}</div>` : ''}
+                  </div>
+                </div>
+              </td>
+              <td style="text-align:right;font-weight:800;white-space:nowrap;">${formatNumber(it.quantidade)} ${escapeHtml(it.unidade || 'UN')}</td>
+              <td>
+                ${it.servico && it.servico !== 'Sem serviço' ? `<strong>${escapeHtml(it.servico)}</strong>` : '<span style="color:#64748B;">—</span>'}
+                ${it.observacao ? `<div style="font-size:0.84em;color:#334155;">${escapeHtml(it.observacao)}</div>` : ''}
+              </td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `;
 
   return `
     <div class="print-term-copy">
@@ -3440,37 +3513,7 @@ export function renderTermDocumentHtml(termo, { copyNum = 1, totalCopies = 1, pu
         ` : ''}
       </div>
 
-      <table class="table-print pt-table">
-        <thead>
-          <tr style="background:#F1F5F9;">
-            <th style="width:28px;text-align:left;">#</th>
-            <th style="text-align:left;">Produto</th>
-            <th style="width:90px;text-align:right;">Qtd</th>
-            <th style="text-align:left;">Serviço / Observação</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${(termo.itens || []).map((it, i) => `
-            <tr>
-              <td style="font-weight:700;">${i + 1}</td>
-              <td style="font-weight:800;">
-                <div style="display:flex;align-items:center;gap:8px;">
-                  ${it.foto ? `<img src="${escapeHtml(it.foto)}" alt="" class="pt-item-photo" />` : ''}
-                  <div>
-                    <div>${escapeHtml(it.nomeProduto)}</div>
-                    ${it.marceneirosNomes?.length ? `<div style="font-size:0.8em;font-weight:700;color:#475569;">Marceneiro(s): ${escapeHtml(it.marceneirosNomes.join(', '))}</div>` : ''}
-                  </div>
-                </div>
-              </td>
-              <td style="text-align:right;font-weight:800;white-space:nowrap;">${formatNumber(it.quantidade)} ${escapeHtml(it.unidade || 'UN')}</td>
-              <td>
-                ${it.servico && it.servico !== 'Sem serviço' ? `<strong>${escapeHtml(it.servico)}</strong>` : '<span style="color:#64748B;">—</span>'}
-                ${it.observacao ? `<div style="font-size:0.84em;color:#334155;">${escapeHtml(it.observacao)}</div>` : ''}
-              </td>
-            </tr>
-          `).join('')}
-        </tbody>
-      </table>
+      ${itensHtml}
 
       ${termo.observacoes ? `
         <div class="pt-obs">
