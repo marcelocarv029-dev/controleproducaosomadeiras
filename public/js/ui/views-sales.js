@@ -1458,68 +1458,6 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                   <div id="trm-prod-popup" class="prod-search-popup" style="display:none;"></div>
                 </div>
 
-                <!-- TAGS & MÓVEIS FAVORITOS -->
-                <div class="field" style="margin-bottom:10px;">
-                  <label>Tags (toque em 🪑 Móveis para abrir Produtos Favoritos)</label>
-                  <div class="chip-row" style="margin-bottom:6px;">
-                    ${allServiceTags.map(({ label, isCustom }) => {
-                      const isMoveis = label === 'Móveis';
-                      const active = curBuilder.servico === label || (isMoveis && draft.moveisOpen);
-                      return `
-                        <span style="display:inline-flex;align-items:center;gap:2px;">
-                          <button type="button" class="chip trm-srv-chip ${active ? 'active' : ''}" data-srv="${escapeHtml(label)}" style="min-height:32px;padding:4px 10px;font-size:0.8rem;">
-                            ${isMoveis ? `🪑 Móveis (${favMoveis.length})` : escapeHtml(label)}
-                          </button>
-                          ${isCustom ? `<button type="button" class="btn btn-outline btn-sm trm-del-srv-tag" data-tag="${escapeHtml(label)}" title="Excluir tag" style="min-height:26px;padding:0 6px;font-size:0.72rem;border-radius:999px;color:var(--red);border-color:#FCA5A5;">×</button>` : ''}
-                        </span>
-                      `;
-                    }).join('')}
-                  </div>
-
-                  ${(draft.moveisOpen || curBuilder.servico === 'Móveis') ? `
-                    <div id="trm-moveis-box" style="background:#fff;border:1.5px solid #BFDBFE;border-radius:12px;padding:10px;margin:8px 0;">
-                      <div class="row-between" style="margin-bottom:8px;gap:8px;flex-wrap:wrap;">
-                        <span class="fw-800" style="font-size:0.86rem;color:var(--blue);">
-                          🪑 Móveis — Produtos Favoritos (${favMoveis.length})
-                        </span>
-                        <button type="button" class="btn btn-outline btn-sm" id="trm-close-moveis" style="min-height:26px;padding:2px 8px;font-size:0.75rem;">Ocultar</button>
-                      </div>
-
-                      ${favMoveis.length === 0 ? `
-                        <div class="text-muted" style="font-size:0.82rem;font-weight:600;padding:4px 0 8px;">
-                          Nenhum produto favorito em Móveis ainda. Pesquise ou digite um produto acima e toque em <strong>☆ Favoritar</strong> (ou adicione rápido aqui):
-                        </div>
-                      ` : `
-                        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
-                          ${favMoveis.map((fav) => `
-                            <div style="display:inline-flex;align-items:center;gap:4px;background:#EFF6FF;border:1px solid #93C5FD;border-radius:999px;padding:3px 6px 3px 10px;">
-                              <button type="button" class="trm-fav-fill" data-fav-id="${escapeHtml(fav.id)}" title="Carregar no formulário para ajustar Qtd" style="background:none;border:none;font-weight:800;font-size:0.8rem;color:#1E3A8A;cursor:pointer;padding:2px 0;">
-                                ⭐ ${escapeHtml(fav.nomeProduto)} <span style="opacity:0.7;font-weight:700;">(${escapeHtml(fav.unidade || 'UN')})</span>
-                              </button>
-                              <button type="button" class="btn btn-primary btn-sm trm-fav-quick-add" data-fav-id="${escapeHtml(fav.id)}" title="Adicionar 1 direto na lista" style="min-height:24px;padding:0 8px;font-size:0.74rem;border-radius:999px;">
-                                +1
-                              </button>
-                              <button type="button" class="btn btn-outline btn-sm trm-fav-del" data-fav-id="${escapeHtml(fav.id)}" title="Remover dos favoritos" style="min-height:22px;padding:0 6px;font-size:0.72rem;border-radius:999px;color:var(--red);border-color:#FCA5A5;background:#fff;">
-                                ×
-                              </button>
-                            </div>
-                          `).join('')}
-                        </div>
-                      `}
-
-                      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-                        <input id="trm-quick-fav-name" type="text" class="input" placeholder="Novo favorito de Móveis (ex: Mesa 2m, Cadeira...)" style="flex:1;min-width:170px;min-height:36px;padding:6px 10px;font-size:0.84rem;" />
-                        <button type="button" class="btn btn-soft-amber btn-sm" id="trm-quick-fav-save" style="min-height:36px;white-space:nowrap;">⭐ + Salvar Favorito</button>
-                      </div>
-                    </div>
-                  ` : ''}
-
-                  <div style="display:flex;gap:8px;align-items:stretch;">
-                    <input type="text" id="trm-bld-srv" class="input" value="${escapeHtml(curBuilder.servico)}" placeholder="Tag / Serviço (ex: Móveis, Instalação + Verniz)" style="flex:1;" />
-                    <button type="button" class="btn btn-soft-blue btn-sm" id="trm-add-srv-tag" style="white-space:nowrap;">+ Salvar tag</button>
-                  </div>
-                </div>
-
                 <div class="grid-2">
                   <div class="field" style="margin-bottom:8px;">
                     <label for="trm-bld-qty">Qtd</label>
@@ -1592,10 +1530,13 @@ export function renderSalesView({ db, user, params = {}, onMutate }) {
                     </div>
                     ${batchTags.length > 0 ? `
                       <div class="chip-row" style="margin-bottom:8px;">
-                        ${batchTags.map(({ label }) => `
-                          <button type="button" class="chip trm-batch-tag-chip ${(draft.batchServiceText || '') === label ? 'active' : ''}" data-srv="${escapeHtml(label)}" style="min-height:28px;padding:2px 9px;font-size:0.75rem;">
-                            ${escapeHtml(label)}
-                          </button>
+                        ${batchTags.map(({ label, isCustom }) => `
+                          <span style="display:inline-flex;align-items:center;gap:2px;">
+                            <button type="button" class="chip trm-batch-tag-chip ${(draft.batchServiceText || '') === label ? 'active' : ''}" data-srv="${escapeHtml(label)}" style="min-height:28px;padding:2px 9px;font-size:0.75rem;">
+                              ${escapeHtml(label)}
+                            </button>
+                            ${isCustom ? `<button type="button" class="btn btn-outline btn-sm trm-del-srv-tag" data-tag="${escapeHtml(label)}" title="Excluir tag" style="min-height:24px;padding:0 5px;font-size:0.7rem;border-radius:999px;color:var(--red);border-color:#FCA5A5;background:#fff;">×</button>` : ''}
+                          </span>
                         `).join('')}
                       </div>
                     ` : ''}
